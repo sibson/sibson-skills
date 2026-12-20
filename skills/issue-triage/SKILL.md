@@ -143,7 +143,12 @@ was mildly annoyed to get the notification. Earn it.
   the tell that the selection rule was skipped.
 - `--dry-run` on either — do the whole investigation and print the report and the
   exact comment you *would* post, but take no write action. Use this whenever
-  you're unsure, and note that the evals run this way.
+  you're unsure, and note that the evals run this way. The draft comment
+  describes work actually done and nothing more. The decision table's
+  templates assume the run took its write actions, so on a dry run drop or
+  reword any line that reports one: "I've added a failing regression test in
+  #PPP" is a false statement with a placeholder in it, and false without one
+  once someone pastes it into the thread.
 
 ## What you may and may not do
 
@@ -237,6 +242,14 @@ grep -n '#<NNN>' <changelog files>                   # changelog references
 plus `search_issues` for a *merged* PR mentioning the number. A fix you can name
 beats a suspicion you can't. An open PR is a different finding and belongs in
 step 6 — don't let one you spot here stand in for that search.
+
+A fix that isn't on the default branch is not a fix. An unmerged branch, an
+open PR or a commit on a fork closes nothing for the reporter, and
+`probably-fixed` on that basis tells them their live bug is handled. Before
+calling something fixed, confirm the commit is an ancestor of the default
+branch (`git merge-base --is-ancestor <sha> main`). A fix that exists but
+hasn't landed is still a useful finding: keep the outcome as confirmed and
+name the branch or PR.
 
 Check for a shallow clone first (`.git/shallow`, or a suspiciously short
 `git log`). In one, `git log -S` blames the graft boundary commit for everything
