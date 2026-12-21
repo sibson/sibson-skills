@@ -1,7 +1,6 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "sibson-skills",
-  "version": "0.1.0",
   "description": "Marc Sibson's authoring and review skills, shared across projects",
   "author": {
     "name": "Marc Sibson",
