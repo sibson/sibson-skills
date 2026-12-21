@@ -10,7 +10,7 @@ A side pane in Claude Code for reading, editing and commenting on Markdown files
 ## Use
 
 - Ask Claude to open a file in the pane (it has an `open` tool), or type `/md-review <path>`. Paths are relative to the session's folder or absolute; `.claude/worktrees/...` works. You can also type a path in the pane's path field. Each file opens in its own tab, which keeps its own view, edits and comment box; opening a file that is already open switches to its tab.
-- **Rendered** draws the file, one block per paragraph or top-level bullet. Mermaid fences are drawn as diagrams.
+- **Rendered** draws the file, one block per paragraph or top-level bullet. Mermaid fences are drawn as diagrams, and MkDocs admonitions (`!!! note "Title"`, `??? note`) as boxes. A collapsible box is always drawn open, so nothing is hidden from review. An admonition indented inside a list item still shows as source.
 - Hover a block for its gutter: **✎** edits that block's source in place, **💬** comments on it.
 - To comment on a passage, **highlight it in the pane and press Enter** (or right-click the highlight and choose *Comment on this in md-review*). The comment box opens under that passage; type the note and press Enter (Shift+Enter for a new line), or press **Add** beside **Cancel**.
 - **Raw** is an editor for the whole file. Enter or the toolbar's **Save** writes it to disk. If the file changed on disk after you started editing, the pane warns you first, and a second Save overwrites it.

@@ -22,6 +22,19 @@ import {
 const BLANK_PANE = 'md-review'
 const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 
+const ADMONITION_COLORS: Record<string, 'warning' | 'error' | 'success'> = {
+  warning: 'warning',
+  caution: 'warning',
+  attention: 'warning',
+  danger: 'error',
+  error: 'error',
+  failure: 'error',
+  bug: 'error',
+  tip: 'success',
+  hint: 'success',
+  success: 'success',
+}
+
 const EMPTY: View = { path: '', mode: 'rendered', draft: null, pending: null, block: null, notice: '' }
 
 const views = atom({ plugin: 'md-review', key: 'view' } as const, EMPTY)
@@ -572,8 +585,30 @@ export const register: Register = on => {
       )
     }
 
+    function drawAdmonition(item: Extract<(typeof items)[number], { kind: 'admonition' }>, path: string) {
+      const color = ADMONITION_COLORS[item.type] ?? 'accent'
+      return (
+        <Box key={`box${path}`} flexDirection="column" borderStyle="round" borderColor={color} paddingX={1}>
+          {item.title !== '' && (
+            <Box flexDirection="row" gap={1}>
+              <Text bold color={color}>
+                {item.title}
+              </Text>
+              {item.collapsible && <Text dimColor>collapsible</Text>}
+            </Box>
+          )}
+          {blocks(item.body).map(inner => {
+            if (inner.kind === 'admonition') return drawAdmonition(inner, `${path}.${inner.start}`)
+            if (inner.kind !== 'md') return null
+            const key = `md-body${path}.${inner.start}`
+            return <Markdown key={key} text={withDefinitions(inner.text, definitions)} />
+          })}
+        </Box>
+      )
+    }
+
     function drawItem(item: (typeof items)[number], i: number) {
-      if (item.kind === 'md' || item.kind === 'mermaid') {
+      if (item.kind !== 'comment') {
         if (edit !== null && edit.start === item.start) {
           return (
             <Box key={`edit${item.start}`} flexDirection="column" gap={1}>
@@ -606,6 +641,8 @@ export const register: Register = on => {
         let body
         if (item.kind === 'md') {
           body = <Markdown key={`md-body${item.start}`} text={withDefinitions(item.text, definitions)} />
+        } else if (item.kind === 'admonition') {
+          body = drawAdmonition(item, `${item.start}`)
         } else {
           const diagram = rendered[hashes[i] ?? '']
           const bytes = diagram?.png === undefined ? undefined : pngBytes.get(diagram.png)
@@ -674,7 +711,9 @@ export const register: Register = on => {
                     if (at !== undefined && at > item.start && at <= item.end + 1) {
                       await openComment($, id, quoteOf(selected), at)
                     } else {
-                      await openComment($, id, quoteOf(item.kind === 'md' ? item.text : 'diagram'), item.end)
+                      const whole =
+                        item.kind === 'md' ? item.text : item.kind === 'admonition' ? item.body || item.title : 'diagram'
+                      await openComment($, id, quoteOf(whole), item.end)
                     }
                   }}
                 >

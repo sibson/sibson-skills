@@ -4,6 +4,19 @@ export type Block =
   | { kind: 'md'; key: string; start: number; end: number; text: string }
   | { kind: 'mermaid'; key: string; start: number; end: number; source: string }
   | { kind: 'comment'; key: string; comment: Comment }
+  | {
+      kind: 'admonition'
+      key: string
+      start: number
+      end: number
+      type: string
+      title: string
+      collapsible: boolean
+      body: string
+    }
+
+const ADMONITION = /^(!!!|\?\?\?\+?) ?([\w-]+(?: +[\w-]+)*)(?: +"(.*?)")? *$/
+const BODY_INDENT = /^(?: {4}|\t)/
 
 const MARKER = /^\s*<!--\s*review:\s*(.*?)\s*-->\s*$/
 const QUOTED = /^“(.*?)”\s*(.*)$/s
@@ -67,6 +80,7 @@ export const blocks = (text: string): Block[] => {
   const out: Block[] = []
   let start = -1
   let last = -1
+  let box: { at: number; type: string; title: string; collapsible: boolean } | null = null
   const push = (from: number, to: number) => {
     let end = to
     while (end > from && (lines[end - 1] ?? '').trim() === '') end--
@@ -75,7 +89,23 @@ export const blocks = (text: string): Block[] => {
     }
   }
   const flush = () => {
-    if (start >= 0) {
+    if (start >= 0 && box !== null) {
+      const opens = start === box.at
+      out.push({
+        kind: 'admonition',
+        key: `ad${start}`,
+        start,
+        end: last + 1,
+        type: box.type,
+        title: opens ? box.title : '',
+        collapsible: opens && box.collapsible,
+        body: lines
+          .slice(opens ? start + 1 : start, last + 1)
+          .map(line => line.replace(BODY_INDENT, ''))
+          .join('\n')
+          .replace(/^(?:[ \t]*\n)+/, ''),
+      })
+    } else if (start >= 0) {
       let from = start
       let base = -1
       const indent = (i: number) => /^ */.exec(lines[i] ?? '')?.[0].length ?? 0
@@ -92,6 +122,26 @@ export const blocks = (text: string): Block[] => {
     start = -1
   }
   for (let i = 0; i < lines.length; i++) {
+    const line = lines[i] ?? ''
+    const insideFence = inFence[i] === true && inFence[i - 1] === true
+    if (box !== null && !insideFence && !isBlank(i) && !MARKER.test(line) && !BODY_INDENT.test(line)) {
+      flush()
+      box = null
+    }
+    const opening = inFence[i] ? null : ADMONITION.exec(line)
+    if (opening) {
+      flush()
+      const type = (opening[2] ?? '').split(' ')[0]?.toLowerCase() ?? ''
+      box = {
+        at: i,
+        type,
+        title: opening[3] ?? type.charAt(0).toUpperCase() + type.slice(1),
+        collapsible: opening[1] !== '!!!',
+      }
+      start = i
+      last = i
+      continue
+    }
     const fence = mermaidAt.get(i)
     if (fence) {
       flush()

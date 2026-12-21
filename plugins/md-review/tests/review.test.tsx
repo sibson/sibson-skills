@@ -136,6 +136,114 @@ test('blocks split out markers and mermaid fences, not markers inside code', asy
   ])
 })
 
+test('an admonition is one block with its body dedented', async () => {
+  const doc = [
+    'Before.',
+    '!!! warning "Deprecated since 2.4.2"',
+    '    First.',
+    '',
+    '    - a',
+    '    - b',
+    'After.',
+    '',
+    '???+ note inline',
+    '',
+    '    Folded.',
+    '',
+    '!!! tip ""',
+    '    Untitled.',
+    '',
+    '!!! note "New in 2.4.3"',
+    '',
+    '## Next',
+    '',
+    '```',
+    '!!! note',
+    '```',
+  ].join('\n')
+  const found = blocks(doc)
+  expect(found.map(b => b.kind)).toEqual([
+    'md',
+    'admonition',
+    'md',
+    'admonition',
+    'admonition',
+    'admonition',
+    'md',
+    'md',
+  ])
+  const boxes = found.flatMap(b =>
+    b.kind === 'admonition' ? [[b.start, b.end, b.type, b.title, b.collapsible, b.body]] : [],
+  )
+  expect(boxes).toEqual([
+    [1, 6, 'warning', 'Deprecated since 2.4.2', false, 'First.\n\n- a\n- b'],
+    [8, 11, 'note', 'Note', true, 'Folded.'],
+    [12, 14, 'tip', '', false, 'Untitled.'],
+    [15, 16, 'note', 'New in 2.4.3', false, ''],
+  ])
+})
+
+test('an admonition carries on after a comment or diagram inside it', async () => {
+  const doc = [
+    '!!! warning',
+    '    First.',
+    '<!-- review: why? -->',
+    '',
+    '    Second.',
+    '',
+    '    ```mermaid',
+    '    flowchart LR',
+    '    ```',
+    '',
+    '    Third.',
+    '',
+    'Outside.',
+  ].join('\n')
+  const found = blocks(doc)
+  expect(found.map(b => b.kind)).toEqual([
+    'admonition',
+    'comment',
+    'admonition',
+    'mermaid',
+    'admonition',
+    'md',
+  ])
+  const boxes = found.flatMap(b => (b.kind === 'admonition' ? [[b.type, b.title, b.body]] : []))
+  expect(boxes).toEqual([
+    ['warning', 'Warning', 'First.'],
+    ['warning', '', 'Second.'],
+    ['warning', '', 'Third.'],
+  ])
+})
+
+test('the pane draws admonitions, nested ones too, with their bodies as Markdown', async ($, on) => {
+  const doc = [
+    '!!! warning "Careful"',
+    '    See [docs][].',
+    '',
+    '    !!! note',
+    '        Inner.',
+    '',
+    '[docs]: https://example.com',
+  ].join('\n')
+  const { disk } = fakeDisk(on, { [PATH]: doc })
+
+  await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
+  const ui = await openTab($, PATH)
+  expect((await ui.find({ type: 'Box', key: 'box0' }))?.props.borderColor).toBe('warning')
+  expect(await ui.find({ type: 'Text', text: 'Careful' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'Note' })).toBeDefined()
+  expect((await ui.find({ type: 'Markdown', key: 'md-body0.0' }))?.props.text).toBe(
+    'See [docs][].\n\n[docs]: https://example.com',
+  )
+  expect((await ui.find({ type: 'Markdown', key: 'md-body0.2.0' }))?.props.text).toBe('Inner.')
+
+  await ui.press({ key: 'edit-0' })
+  await ui.input({ key: 'block0', text: '!!! note\n    Changed.' })
+  expect(disk[PATH]).toBe('!!! note\n    Changed.\n\n[docs]: https://example.com')
+  await ui.unmount()
+})
+
 test('a diff becomes added, changed and removed lines', async () => {
   const changes = parseDiff(DIFF, 'origin/main')
   expect(changes).toEqual({
