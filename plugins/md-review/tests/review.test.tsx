@@ -1,9 +1,19 @@
 import { expect, test } from 'claude-code/testing'
 import type { TestBody } from 'claude-code/testing'
 
-import { anchorFor, blocks, comments, insertComment, quoteOf, removeComment, replaceLines } from '../hooks/doc'
+import {
+  anchorFor,
+  blocks,
+  comments,
+  insertComment,
+  paneIdFor,
+  quoteOf,
+  removeComment,
+  replaceLines,
+} from '../hooks/doc'
 
 const PATH = '/repo/.claude/worktrees/x/docs/config.md'
+const OTHER = '/repo/.claude/worktrees/x/docs/tasks.md'
 const DOC = [
   '# Config',
   '',
@@ -25,47 +35,56 @@ const DOC = [
   '```',
   '',
 ].join('\n')
+const TASKS = '# Tasks\n\nDefine a task.\n'
 
-const PANE = {
-  plugin: 'md-review',
-  component: 'Pane',
-  requestId: 'md-review',
-  props: {
-    title: 'config.md',
-    isFocused: false,
-    bodyColumns: 60,
-    placement: 'dock',
-    scroll: { offset: 0, bodyRows: 40 },
-    view: {},
-  },
-} as const
+const paneFor = (file: string) =>
+  ({
+    plugin: 'md-review',
+    component: 'Pane',
+    requestId: paneIdFor(file),
+    surface: 'desktop',
+    props: {
+      title: file.split('/').pop() ?? '',
+      isFocused: false,
+      bodyColumns: 60,
+      placement: 'dock',
+      scroll: { offset: 0, bodyRows: 40 },
+      view: {},
+    },
+  }) as const
 
-const fakeDisk = (on: Parameters<TestBody>[1], start: string) => {
-  const disk = { text: start }
+const fakeDisk = (on: Parameters<TestBody>[1], files: Record<string, string>) => {
+  const disk = { ...files }
+  const opened: string[] = []
   on('command.register', () => ({ value: { command: 'md-review' } }))
-  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('ui.open', (_, e) => {
+    opened.push(e.id)
+    return { value: { isPlaced: true } }
+  })
+  on('ui.close', () => ({ value: undefined }))
+  on('ui.panes', () => ({ value: [] }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('clock.every', () => ({ value: undefined }))
-  on('fs.read', () => ({ value: disk.text }))
+  on('fs.read', (_, e) => {
+    const text = disk[e.path]
+    if (text === undefined) throw new Error(`ENOENT ${e.path}`)
+    return { value: text }
+  })
   on('fs.exists', () => ({ value: false }))
   on('tool.register', () => ({ value: { tool: 'mcp__md-review__open' } }))
-  on('fs.stat', () => ({
-    value: { kind: 'file', size: disk.text.length, mtimeMs: 1, isLink: false },
+  on('fs.stat', (_, e) => ({
+    value: { kind: 'file', size: (disk[e.path] ?? '').length, mtimeMs: 1, isLink: false },
   }))
   on('fs.write', (_, e) => {
-    disk.text = e.text
+    disk[e.path] = e.text
     return { value: undefined }
   })
-  on('process.run', () => ({
-    value: {
-      exitCode: 0,
-      stdout: '<svg xmlns="http://www.w3.org/2000/svg"><text>A</text></svg>',
-      stderr: '',
-      isStdoutTruncated: false,
-      isStderrTruncated: false,
-    },
-  }))
-  return disk
+  return { disk, opened }
+}
+
+const openTab = async ($: Parameters<TestBody>[0], file: string) => {
+  await $.tool.call({ tool: 'mcp__md-review__open', path: file })
+  return $.ui.mount(paneFor(file))
 }
 
 test('blocks split out markers and mermaid fences, not markers inside code', async () => {
@@ -105,69 +124,80 @@ test('a comment inserts with its quote and resolves away', async () => {
 })
 
 test('the pane comments on a highlight and writes the marker under its paragraph', async ($, on) => {
-  const disk = fakeDisk(on, DOC)
+  const { disk } = fakeDisk(on, { [PATH]: DOC })
   on('ui.selection', () => ({ value: { text: 'wraps onto a second' } }))
 
   await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  await ui.input({ key: 'path', text: PATH })
+  const ui = await openTab($, PATH)
   expect((await ui.find({ type: 'Text', text: /say which scheme/ }))?.text).toContain('say which scheme')
 
   await ui.press({ key: 'note-2' })
   await ui.input({ key: 'comment-text', text: 'expand the intro' })
-  expect(disk.text.split('\n')[4]).toBe('<!-- review: “wraps onto a second” expand the intro -->')
+  expect(disk[PATH]?.split('\n')[4]).toBe('<!-- review: “wraps onto a second” expand the intro -->')
 
   await ui.press({ key: 'resolve9' })
-  expect(disk.text).not.toContain('say which scheme')
+  expect(disk[PATH]).not.toContain('say which scheme')
+  await ui.unmount()
+})
+
+test('the comment box adds from the button beside Cancel', async ($, on) => {
+  const { disk } = fakeDisk(on, { [PATH]: DOC })
+  on('ui.selection', () => ({ value: { text: 'wraps onto a second' } }))
+
+  await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
+  const ui = await openTab($, PATH)
+  await ui.press({ key: 'note-2' })
+  await ui.input({ key: 'comment-text', text: 'two\nlines', kind: 'change' })
+  expect(disk[PATH]).toBe(DOC)
+  await ui.press({ key: 'add-comment' })
+  expect(disk[PATH]?.split('\n')[4]).toBe('<!-- review: “wraps onto a second” two lines -->')
   await ui.unmount()
 })
 
 test('a block comment with no highlight in it quotes the block and lands after it', async ($, on) => {
-  const disk = fakeDisk(on, DOC)
+  const { disk } = fakeDisk(on, { [PATH]: DOC })
   on('ui.selection', () => ({ value: { text: 'text from the chat' } }))
 
   await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  await ui.input({ key: 'path', text: PATH })
+  const ui = await openTab($, PATH)
   await ui.press({ key: 'note-2' })
-  expect(disk.text).toBe(DOC)
+  expect(disk[PATH]).toBe(DOC)
   await ui.input({ key: 'comment-text', text: 'tighten' })
-  expect(disk.text.split('\n')[4]).toContain('“Intro text with a **bold** word that wraps onto a second line.” tighten')
+  expect(disk[PATH]?.split('\n')[4]).toContain(
+    '“Intro text with a **bold** word that wraps onto a second line.” tighten',
+  )
   await ui.unmount()
 })
 
 test('raw view saves from the toolbar', async ($, on) => {
-  const disk = fakeDisk(on, DOC)
+  const { disk } = fakeDisk(on, { [PATH]: DOC })
 
   await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  await ui.input({ key: 'path', text: PATH })
+  const ui = await openTab($, PATH)
   await ui.press({ key: 'raw' })
   await ui.input({ key: 'raw-text', text: '# New\n', kind: 'change' })
   await ui.press({ key: 'save' })
-  expect(disk.text).toBe('# New\n')
+  expect(disk[PATH]).toBe('# New\n')
   await ui.unmount()
 })
 
 test('a block edits in place and saves only its own lines', async ($, on) => {
-  const disk = fakeDisk(on, DOC)
+  const { disk } = fakeDisk(on, { [PATH]: DOC })
 
   await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  await ui.input({ key: 'path', text: PATH })
+  const ui = await openTab($, PATH)
   await ui.press({ key: 'edit-2' })
   await ui.input({ key: 'block2', text: 'A shorter intro.' })
-  expect(disk.text.split('\n').slice(0, 5)).toEqual(['# Config', '', 'A shorter intro.', '', '## Redis'])
+  expect(disk[PATH]?.split('\n').slice(0, 5)).toEqual(['# Config', '', 'A shorter intro.', '', '## Redis'])
   await ui.unmount()
 })
 
 test('a highlight opens the comment box under that passage', async ($, on) => {
-  fakeDisk(on, DOC)
+  fakeDisk(on, { [PATH]: DOC })
   on('ui.selection', () => ({ value: { text: 'wraps onto a second' } }))
 
   await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  await ui.input({ key: 'path', text: PATH })
+  const ui = await openTab($, PATH)
   await ui.press({ key: 'note-2' })
 
   const order = (await ui.findAll({ type: 'Box' })).map(box => box.key).filter(Boolean)
@@ -175,13 +205,23 @@ test('a highlight opens the comment box under that passage', async ($, on) => {
   await ui.unmount()
 })
 
-test('Claude opens a file in the pane with the open tool', async ($, on) => {
-  fakeDisk(on, DOC)
+test('each opened file gets its own tab and keeps its own state', async ($, on) => {
+  const { opened } = fakeDisk(on, { [PATH]: DOC, [OTHER]: TASKS })
 
   await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
   const ran = await $.tool.call({ tool: 'mcp__md-review__open', path: PATH })
   expect(JSON.stringify(ran)).toContain(PATH)
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect((await ui.find({ type: 'Text', text: /say which scheme/ }))?.text).toContain('say which scheme')
-  await ui.unmount()
+  const config = await $.ui.mount(paneFor(PATH))
+  await config.press({ key: 'raw' })
+
+  const tasks = await openTab($, OTHER)
+  expect(new Set(opened).size).toBe(2)
+  expect((await tasks.find({ type: 'Markdown', text: /Define a task/ }))?.text).toContain('Define a task')
+  expect(await config.find({ type: 'Input', key: 'raw-text' })).toBeDefined()
+  expect(await tasks.find({ type: 'Input', key: 'raw-text' })).toBeUndefined()
+
+  await $.tool.call({ tool: 'mcp__md-review__open', path: PATH })
+  expect(await config.find({ type: 'Input', key: 'raw-text' })).toBeDefined()
+  await config.unmount()
+  await tasks.unmount()
 })

@@ -1,6 +1,6 @@
 # md-review
 
-A side pane in Claude Code for reading, editing and commenting on one Markdown file.
+A side pane in Claude Code for reading, editing and commenting on Markdown files, one tab per file.
 
 ## Install
 
@@ -9,10 +9,10 @@ A side pane in Claude Code for reading, editing and commenting on one Markdown f
 
 ## Use
 
-- Ask Claude to open a file in the pane (it has an `open` tool), or type `/md-review <path>`. Paths are relative to the session's folder or absolute; `.claude/worktrees/...` works. You can also type a path in the pane's path field.
+- Ask Claude to open a file in the pane (it has an `open` tool), or type `/md-review <path>`. Paths are relative to the session's folder or absolute; `.claude/worktrees/...` works. You can also type a path in the pane's path field. Each file opens in its own tab, which keeps its own view, edits and comment box; opening a file that is already open switches to its tab.
 - **Rendered** draws the file, one block per paragraph or top-level bullet. Mermaid fences are drawn as diagrams.
 - Hover a block for its gutter: **✎** edits that block's source in place, **💬** comments on it.
-- To comment on a passage, **highlight it in the pane and press Enter** (or right-click the highlight and choose *Comment on this in md-review*). The comment box opens under that passage; type the note and press Enter.
+- To comment on a passage, **highlight it in the pane and press Enter** (or right-click the highlight and choose *Comment on this in md-review*). The comment box opens under that passage; type the note and press Enter (Shift+Enter for a new line), or press **Add** beside **Cancel**.
 - **Raw** is an editor for the whole file. Enter or the toolbar's **Save** writes it to disk. If the file changed on disk after you started editing, the pane warns you first, and a second Save overwrites it.
 - **Send N to Claude** asks Claude to make each change a comment asks for and then delete that comment's marker.
 - The pane checks the file every 2 s, so Claude's edits show up without a reload.

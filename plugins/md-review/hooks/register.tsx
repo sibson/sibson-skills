@@ -1,35 +1,43 @@
-import { atom, read, update } from 'claude-code'
+import { atom, memberOf, read, update } from 'claude-code'
 import type { EngineInterface as Engine, Register } from 'claude-code'
 
-import type { BlockEdit, Diagram, Draft, Mode, Pending } from '../types'
+import type { BlockEdit, Diagram, View } from '../types'
 import {
   anchorFor,
   blocks,
   comments,
   insertComment,
   linesOf,
+  paneIdFor,
   quoteOf,
   removeComment,
   replaceLines,
 } from './doc'
 
-const PANE = 'md-review'
+const BLANK_PANE = 'md-review'
 const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 
-const path = atom({ plugin: 'md-review', key: 'path' } as const, '')
-const mode = atom({ plugin: 'md-review', key: 'mode' } as const, 'rendered' as Mode)
-const draft = atom({ plugin: 'md-review', key: 'draft' } as const, null as Draft | null)
-const pending = atom({ plugin: 'md-review', key: 'pending' } as const, null as Pending | null)
+const EMPTY: View = { path: '', mode: 'rendered', draft: null, pending: null, block: null, notice: '' }
+
+const views = atom({ plugin: 'md-review', key: 'view' } as const, EMPTY)
+const active = atom({ plugin: 'md-review', key: 'active' } as const, BLANK_PANE)
 const diagrams = atom(
   { plugin: 'md-review', key: 'diagrams' } as const,
   {} as Record<string, Diagram>,
 )
 const mtime = atom({ plugin: 'md-review', key: 'mtime' } as const, 0)
-const notice = atom({ plugin: 'md-review', key: 'notice' } as const, '')
-
-const block = atom({ plugin: 'md-review', key: 'block' } as const, null as BlockEdit | null)
 
 const rendering = new Set<string>()
+
+const getView = async ($: Engine, id: string): Promise<View> => (await read($, memberOf(views, { requestId: id }))) ?? EMPTY
+
+const patch = ($: Engine, id: string, change: (current: View) => Partial<View>) =>
+  update($, memberOf(views, { requestId: id }), current => {
+    const base = current ?? EMPTY
+    return { ...base, ...change(base) }
+  })
+
+const say = ($: Engine, id: string, notice: string) => patch($, id, () => ({ notice }))
 
 const statMtime = async ($: Engine, file: string): Promise<number> => {
   try {
@@ -52,72 +60,84 @@ const save = async ($: Engine, file: string, text: string) => {
   await update($, mtime, () => Date.now())
 }
 
-const say = ($: Engine, text: string) => update($, notice, () => text)
-
-const saveDraft = async ($: Engine, file: string) => {
-  const current = await read($, draft)
+const saveDraft = async ($: Engine, id: string) => {
+  const { path: file, draft: current } = await getView($, id)
   if (current === null) return
   const onDisk = await statMtime($, file)
   if (onDisk > current.baseMtime) {
-    await say($, 'The file changed on disk since you started editing. Save again to overwrite, or Revert.')
-    await update($, draft, () => ({ ...current, baseMtime: onDisk }))
+    await patch($, id, () => ({
+      notice: 'The file changed on disk since you started editing. Save again to overwrite, or Revert.',
+      draft: { ...current, baseMtime: onDisk },
+    }))
     return
   }
   await save($, file, current.text)
-  await update($, draft, () => null)
-  await say($, '')
+  await patch($, id, () => ({ draft: null, notice: '' }))
 }
 
-const saveBlock = async ($: Engine, file: string, edit: BlockEdit) => {
+const saveBlock = async ($: Engine, id: string, edit: BlockEdit) => {
+  const { path: file } = await getView($, id)
   const fresh = await load($, file)
   if (fresh === undefined) return
   if (linesOf(fresh, edit.start, edit.end) !== edit.original) {
-    await say($, 'That block changed on disk while you edited it. Copy your text, then Cancel and edit again.')
+    await say($, id, 'That block changed on disk while you edited it. Copy your text, then Cancel and edit again.')
     return
   }
   await save($, file, replaceLines(fresh, edit.start, edit.end, edit.text))
-  await update($, block, () => null)
-  await say($, '')
+  await patch($, id, () => ({ block: null, notice: '' }))
 }
 
-const openFile = async ($: Engine, file: string) => {
+const saveComment = async ($: Engine, id: string, note: string) => {
+  const { path: file, pending } = await getView($, id)
+  await patch($, id, () => ({ pending: null }))
+  if (pending === null || note.trim() === '') return
+  const fresh = await load($, file)
+  if (fresh === undefined) return
+  const at = anchorFor(fresh, pending.quote) ?? pending.at
+  await save($, file, insertComment(fresh, at, note, pending.quote))
+}
+
+const openFile = async ($: Engine, file: string, from?: string) => {
   const trimmed = file.trim()
-  await update($, path, () => trimmed)
-  await update($, draft, () => null)
-  await update($, pending, () => null)
-  await update($, block, () => null)
-  await say($, '')
+  const id = paneIdFor(trimmed)
+  const current = await getView($, id)
+  if (current.path !== trimmed) await update($, memberOf(views, { requestId: id }), () => ({ ...EMPTY, path: trimmed }))
+  await update($, active, () => id)
   await update($, mtime, () => Date.now())
-  await $.ui.open({ id: PANE, title: trimmed.split('/').pop() || 'Markdown' })
+  await $.ui.open({ id, title: trimmed.split('/').pop() || 'Markdown' })
+  if (from === BLANK_PANE) {
+    try {
+      await $.ui.close({ id: BLANK_PANE })
+    } catch {
+      return
+    }
+  }
 }
 
-const startComment = async ($: Engine, selection: string | undefined) => {
-  const file = await read($, path)
+const startComment = async ($: Engine, id: string, selection: string | undefined) => {
+  const { path: file } = await getView($, id)
   const text = file === '' ? undefined : await load($, file)
   if (text === undefined) return
   if (selection === undefined || selection.trim() === '') {
-    await say($, 'Highlight the text you want to comment on, then press Enter.')
+    await say($, id, 'Highlight the text you want to comment on, then press Enter.')
     return
   }
   const at = anchorFor(text, selection)
   if (at === undefined) {
-    await say($, 'Could not find the highlighted text in the file. Try a shorter highlight within one paragraph.')
+    await say($, id, 'Could not find the highlighted text in the file. Try a shorter highlight within one paragraph.')
     return
   }
-  await openComment($, quoteOf(selection), at)
+  await openComment($, id, quoteOf(selection), at)
 }
 
-const openComment = async ($: Engine, quote: string, at: number) => {
-  await say($, '')
-  await update($, block, () => null)
-  await update($, mode, () => 'rendered')
-  await update($, pending, () => ({ quote, at }))
-  await focusOnce($, 'comment-text')
+const openComment = async ($: Engine, id: string, quote: string, at: number) => {
+  await patch($, id, () => ({ notice: '', block: null, mode: 'rendered', pending: { quote, at, text: '' } }))
+  await focusOnce($, id, 'comment-text')
 }
 
-const focusOnce = async ($: Engine, key: string) => {
+const focusOnce = async ($: Engine, id: string, key: string) => {
   try {
-    await $.ui.focus({ requestId: PANE, key })
+    await $.ui.focus({ requestId: id, key })
   } catch {
     return
   }
@@ -186,14 +206,15 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'md-review',
-      description: 'Open a Markdown file in the review pane: /md-review <path>',
+      description: 'Open a Markdown file in the review pane, one tab per file: /md-review <path>',
     })
     await $.tool.register({
       name: 'open',
       description:
         'Open a Markdown file in the md-review side pane, where the person reads it rendered, ' +
-        'edits it and leaves review comments. Use when the person asks to open, show or review ' +
-        'a .md file in the pane. Comments land in the file as <!-- review: “quote” note --> lines.',
+        'edits it and leaves review comments. Each file gets its own tab; opening several keeps them all. ' +
+        'Use when the person asks to open, show or review a .md file in the pane. ' +
+        'Comments land in the file as <!-- review: “quote” note --> lines.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -204,19 +225,21 @@ export const register: Register = on => {
       isDeferred: false,
     })
     $.clock.every(2000, async () => {
-      const file = await read($, path)
-      if (file === '') return
       const seen = await read($, mtime)
-      const now = await statMtime($, file)
-      if (now > seen) await update($, mtime, () => now)
+      let newest = seen
+      for (const pane of await $.ui.panes()) {
+        const { path: file } = await getView($, pane.id)
+        if (file !== '') newest = Math.max(newest, await statMtime($, file))
+      }
+      if (newest > seen) await update($, mtime, () => newest)
     })
     return next(e)
   })
 
   on('command.run', { command: 'md-review' }, async ($, e) => {
-    const file = e.args.trim() || (await read($, path))
+    const file = e.args.trim()
     if (file === '') {
-      await $.ui.open({ id: PANE, title: 'Markdown' })
+      await $.ui.open({ id: BLANK_PANE, title: 'Markdown' })
       return { text: 'Markdown review pane opened. Give it a path.' }
     }
     await openFile($, file)
@@ -228,52 +251,58 @@ export const register: Register = on => {
     if (file === '') return { deny: 'path is required' }
     if ((await load($, file)) === undefined) return { deny: `Cannot read ${file}` }
     await openFile($, file)
-    return { result: `Opened ${file} in the md-review pane.` }
+    return { result: `Opened ${file} in its own md-review tab.` }
   })
 
-  on('ui.key', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
+  on('ui.focus', { component: 'Pane' }, async ($, e, next) => {
+    if (e.requestId !== undefined) await update($, active, () => e.requestId ?? BLANK_PANE)
+    return next(e)
+  }).catch(($, e, next) => next(e))
+
+  on('ui.key', { component: 'Pane' }, async ($, e, next) => {
     if (e.key !== 'return' || e.shift || e.ctrl || e.meta) return next(e)
-    if ((await read($, mode)) !== 'rendered') return next(e)
-    if ((await read($, pending)) !== null || (await read($, block)) !== null) return next(e)
+    const id = e.requestId
+    if (id === undefined) return next(e)
+    const current = await getView($, id)
+    if (current.path === '' || current.mode !== 'rendered') return next(e)
+    if (current.pending !== null || current.block !== null) return next(e)
     const selected = (await $.ui.selection())?.text
     if (selected === undefined || selected.trim() === '') return next(e)
-    await startComment($, selected)
+    await startComment($, id, selected)
     return {}
   })
 
   on('ui.render', { component: 'ContextMenu' }, async ($, e, next) => {
     const selected = e.props.selection?.text
-    if (selected === undefined || selected.trim() === '' || (await read($, path)) === '') {
+    const id = await read($, active)
+    if (selected === undefined || selected.trim() === '' || (await getView($, id)).path === '') {
       return next(e)
     }
     const { Button } = $.ui.resolve(e)
     return (
-      <Button key="md-review-comment" onPress={() => startComment($, selected)}>
+      <Button key="md-review-comment" onPress={() => startComment($, id, selected)}>
         Comment on this in md-review
       </Button>
     )
   })
 
-  on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
+  on('ui.render', { component: 'Pane' }, async ($, e) => {
+    const id = e.requestId
     const table = $.ui.resolve(e)
     const { Box, Text, Button, Input, Markdown, Code } = table
     const Image = 'Image' in table ? table.Image : undefined
-    const file = await read($, path)
-    const view = await read($, mode)
-    const editing = await read($, draft)
-    const asking = await read($, pending)
+    const current = (await read($, memberOf(views, e))) ?? EMPTY
+    const { path: file, mode: view, draft: editing, pending: asking, block: edit, notice: message } = current
     const rendered = await read($, diagrams)
-    const message = await read($, notice)
-    const edit = await read($, block)
     await read($, mtime)
 
     const pathRow = (
       <Input
         key="path"
-        placeholder="Path to a .md file, relative or absolute"
+        placeholder="Path to a .md file, relative or absolute: opens in a new tab"
         value={file}
         submitLabel="open"
-        onSubmit={value => openFile($, value)}
+        onSubmit={value => (value.trim() === '' || value.trim() === file ? undefined : openFile($, value, id))}
       />
     )
 
@@ -281,7 +310,7 @@ export const register: Register = on => {
       return (
         <Box flexDirection="column" gap={1}>
           {pathRow}
-          <Text dimColor>Open a .md file to read, edit and comment on it.</Text>
+          <Text dimColor>Open a .md file to read, edit and comment on it. Each file gets its own tab.</Text>
         </Box>
       )
     }
@@ -303,31 +332,24 @@ export const register: Register = on => {
         <Button
           key="rendered"
           variant={view === 'rendered' ? 'primary' : undefined}
-          onPress={() => update($, mode, () => 'rendered')}
+          onPress={() => patch($, id, () => ({ mode: 'rendered' }))}
         >
           Rendered
         </Button>
         <Button
           key="raw"
           variant={view === 'raw' ? 'primary' : undefined}
-          onPress={() => update($, mode, () => 'raw')}
+          onPress={() => patch($, id, () => ({ mode: 'raw' }))}
         >
           Raw
         </Button>
         {view === 'raw' && (
-          <Button key="save" variant={dirty ? 'primary' : undefined} onPress={() => saveDraft($, file)}>
+          <Button key="save" variant={dirty ? 'primary' : undefined} onPress={() => saveDraft($, id)}>
             {dirty ? 'Save' : 'Saved'}
           </Button>
         )}
         {view === 'raw' && dirty && (
-          <Button
-            key="revert"
-            dimColor
-            onPress={async () => {
-              await update($, draft, () => null)
-              await say($, '')
-            }}
-          >
+          <Button key="revert" dimColor onPress={() => patch($, id, () => ({ draft: null, notice: '' }))}>
             Revert
           </Button>
         )}
@@ -371,12 +393,12 @@ export const register: Register = on => {
             submitLabel=""
             onInput={async next => {
               const base = editing?.baseMtime ?? (await statMtime($, file))
-              await update($, draft, () => ({ text: next, baseMtime: base }))
+              await patch($, id, () => ({ draft: { text: next, baseMtime: base } }))
             }}
             onSubmit={async next => {
               const base = editing?.baseMtime ?? (await statMtime($, file))
-              await update($, draft, () => ({ text: next, baseMtime: base }))
-              await saveDraft($, file)
+              await patch($, id, () => ({ draft: { text: next, baseMtime: base } }))
+              await saveDraft($, id)
             }}
           />
         </Box>
@@ -418,20 +440,24 @@ export const register: Register = on => {
         <Input
           key="comment-text"
           rows={3}
-          placeholder="Your comment, then Enter"
-          submitLabel="add"
-          onSubmit={async note => {
-            await update($, pending, () => null)
-            if (note.trim() === '') return
-            const fresh = await load($, file)
-            if (fresh === undefined) return
-            const at = anchorFor(fresh, asking.quote) ?? asking.at
-            await save($, file, insertComment(fresh, at, note, asking.quote))
-          }}
+          value={asking.text}
+          placeholder="Your comment. Enter adds it, Shift+Enter starts a new line"
+          submitLabel=""
+          onInput={next =>
+            patch($, id, one => ({ pending: one.pending === null ? null : { ...one.pending, text: next } }))
+          }
+          onSubmit={note => saveComment($, id, note)}
         />
-        <Box flexDirection="row" justifyContent="flex-end">
-          <Button key="cancel-comment" dimColor onPress={() => update($, pending, () => null)}>
+        <Box flexDirection="row" gap={1} justifyContent="flex-end">
+          <Button key="cancel-comment" dimColor onPress={() => patch($, id, () => ({ pending: null }))}>
             Cancel
+          </Button>
+          <Button
+            key="add-comment"
+            variant="primary"
+            onPress={async () => saveComment($, id, (await getView($, id)).pending?.text ?? '')}
+          >
+            Add
           </Button>
         </Box>
       </Box>
@@ -454,153 +480,131 @@ export const register: Register = on => {
     )
 
     function drawItem(item: (typeof items)[number], i: number) {
-          if (item.kind === 'md' || item.kind === 'mermaid') {
-            if (edit !== null && edit.start === item.start) {
-              return (
-                <Box key={`edit${item.start}`} flexDirection="column" gap={1}>
-                  <Input
-                    key={`block${item.start}`}
-                    rows={Math.max(2, edit.original.split('\n').length + 1)}
-                    value={edit.text}
-                    submitLabel=""
-                    onInput={next => update($, block, one => (one ? { ...one, text: next } : one))}
-                    onSubmit={async next => saveBlock($, file, { ...edit, text: next })}
-                  />
-                  <Box flexDirection="row" gap={1} justifyContent="flex-end">
-                    <Button key={`cancel${item.start}`} dimColor onPress={() => update($, block, () => null)}>
-                      Cancel
-                    </Button>
-                    <Button
-                      key={`save${item.start}`}
-                      variant="primary"
-                      onPress={async () => {
-                        const current = await read($, block)
-                        if (current) await saveBlock($, file, current)
-                      }}
-                    >
-                      Save
-                    </Button>
-                  </Box>
-                </Box>
-              )
-            }
-            let body
-            if (item.kind === 'md') {
-              body = <Markdown key={`md-body${item.start}`} text={item.text} />
-            } else {
-              const diagram = rendered[hashes[i] ?? '']
-              const bytes = diagram?.png === undefined ? undefined : pngBytes.get(diagram.png)
-              if (Image === undefined) {
-                body = <Code key={`code${item.start}`} language="mermaid" source={item.source} />
-              } else if (diagram !== undefined && bytes !== undefined) {
-                const cells = cellsFor(diagram, e.props.bodyColumns)
-                body = (
-                  <Image
-                    key={`png${hashes[i] ?? item.start}`}
-                    source={{ png: bytes }}
-                    columns={cells.columns}
-                    rows={cells.rows}
-                    alt="Mermaid diagram"
-                  />
-                )
-              } else {
-                body = (
-                  <Box flexDirection="column">
-                    <Text dimColor>
-                      {diagram?.error ? `Mermaid failed: ${diagram.error}` : 'Rendering Mermaid diagram…'}
-                    </Text>
-                    <Code key={`code${item.start}`} language="mermaid" source={item.source} />
-                  </Box>
-                )
-              }
-            }
-            const source = linesOf(text ?? '', item.start, item.end)
-            return (
-              <Box
-                key={item.key}
-                flexDirection="row"
-                gap={1}
-                hover={{ backgroundColor: 'userMessageBackground' }}
-              >
-                <Box flexGrow={1} flexShrink={1} flexDirection="column">
-                  {body}
-                </Box>
-                <Box width={3} flexShrink={0}>
-                  <Box
-                    position="absolute"
-                    top={0}
-                    left={0}
-                    display="none"
-                    hover={{ display: 'flex' }}
-                    flexDirection="column"
-                  >
-                    <Button
-                      key={`edit-${item.start}`}
-                      label="Edit this block"
-                      plain
-                      dimColor
-                      onPress={async () => {
-                        await update($, pending, () => null)
-                        await update($, block, () => ({
-                          start: item.start,
-                          end: item.end,
-                          original: source,
-                          text: source,
-                        }))
-                        await focusOnce($, `block${item.start}`)
-                      }}
-                    >
-                      ✎
-                    </Button>
-                    <Button
-                      key={`note-${item.start}`}
-                      label="Comment on this block"
-                      plain
-                      dimColor
-                      onPress={async () => {
-                        const selected = (await $.ui.selection())?.text ?? ''
-                        const at = selected.trim() === '' ? undefined : anchorFor(text ?? '', selected)
-                        if (at !== undefined && at > item.start && at <= item.end + 1) {
-                          await openComment($, quoteOf(selected), at)
-                        } else {
-                          await openComment($, quoteOf(item.kind === 'md' ? item.text : 'diagram'), item.end)
-                        }
-                      }}
-                    >
-                      💬
-                    </Button>
-                  </Box>
-                </Box>
+      if (item.kind === 'md' || item.kind === 'mermaid') {
+        if (edit !== null && edit.start === item.start) {
+          return (
+            <Box key={`edit${item.start}`} flexDirection="column" gap={1}>
+              <Input
+                key={`block${item.start}`}
+                rows={Math.max(2, edit.original.split('\n').length + 1)}
+                value={edit.text}
+                submitLabel=""
+                onInput={next => patch($, id, one => ({ block: one.block ? { ...one.block, text: next } : null }))}
+                onSubmit={async next => saveBlock($, id, { ...edit, text: next })}
+              />
+              <Box flexDirection="row" gap={1} justifyContent="flex-end">
+                <Button key={`cancel${item.start}`} dimColor onPress={() => patch($, id, () => ({ block: null }))}>
+                  Cancel
+                </Button>
+                <Button
+                  key={`save${item.start}`}
+                  variant="primary"
+                  onPress={async () => {
+                    const latest = (await getView($, id)).block
+                    if (latest) await saveBlock($, id, latest)
+                  }}
+                >
+                  Save
+                </Button>
+              </Box>
+            </Box>
+          )
+        }
+        let body
+        if (item.kind === 'md') {
+          body = <Markdown key={`md-body${item.start}`} text={item.text} />
+        } else {
+          const diagram = rendered[hashes[i] ?? '']
+          const bytes = diagram?.png === undefined ? undefined : pngBytes.get(diagram.png)
+          if (Image === undefined) {
+            body = <Code key={`code${item.start}`} language="mermaid" source={item.source} />
+          } else if (diagram !== undefined && bytes !== undefined) {
+            const cells = cellsFor(diagram, e.props.bodyColumns)
+            body = (
+              <Image
+                key={`png${hashes[i] ?? item.start}`}
+                source={{ png: bytes }}
+                columns={cells.columns}
+                rows={cells.rows}
+                alt="Mermaid diagram"
+              />
+            )
+          } else {
+            body = (
+              <Box flexDirection="column">
+                <Text dimColor>
+                  {diagram?.error ? `Mermaid failed: ${diagram.error}` : 'Rendering Mermaid diagram…'}
+                </Text>
+                <Code key={`code${item.start}`} language="mermaid" source={item.source} />
               </Box>
             )
           }
-          const comment = item.comment
-          return (
-            <Box
-              key={item.key}
-              flexDirection="row"
-              gap={1}
-              borderStyle="round"
-              borderColor="warning"
-              paddingX={1}
-            >
-              <Box flexGrow={1} flexDirection="column">
-                {comment.quote !== undefined && <Text dimColor>“{comment.quote}”</Text>}
-                <Text>💬 {comment.note}</Text>
-              </Box>
-              <Button
-                key={`resolve${comment.line}`}
-                dimColor
-                onPress={async () => {
-                  const fresh = await load($, file)
-                  if (fresh === undefined) return
-                  await save($, file, removeComment(fresh, comment))
-                }}
-              >
-                Resolve
-              </Button>
+        }
+        const source = linesOf(text ?? '', item.start, item.end)
+        return (
+          <Box key={item.key} flexDirection="row" gap={1} hover={{ backgroundColor: 'userMessageBackground' }}>
+            <Box flexGrow={1} flexShrink={1} flexDirection="column">
+              {body}
             </Box>
-          )
+            <Box width={3} flexShrink={0}>
+              <Box position="absolute" top={0} left={0} display="none" hover={{ display: 'flex' }} flexDirection="column">
+                <Button
+                  key={`edit-${item.start}`}
+                  label="Edit this block"
+                  plain
+                  dimColor
+                  onPress={async () => {
+                    await patch($, id, () => ({
+                      pending: null,
+                      block: { start: item.start, end: item.end, original: source, text: source },
+                    }))
+                    await focusOnce($, id, `block${item.start}`)
+                  }}
+                >
+                  ✎
+                </Button>
+                <Button
+                  key={`note-${item.start}`}
+                  label="Comment on this block"
+                  plain
+                  dimColor
+                  onPress={async () => {
+                    const selected = (await $.ui.selection())?.text ?? ''
+                    const at = selected.trim() === '' ? undefined : anchorFor(text ?? '', selected)
+                    if (at !== undefined && at > item.start && at <= item.end + 1) {
+                      await openComment($, id, quoteOf(selected), at)
+                    } else {
+                      await openComment($, id, quoteOf(item.kind === 'md' ? item.text : 'diagram'), item.end)
+                    }
+                  }}
+                >
+                  💬
+                </Button>
+              </Box>
+            </Box>
+          </Box>
+        )
+      }
+      const comment = item.comment
+      return (
+        <Box key={item.key} flexDirection="row" gap={1} borderStyle="round" borderColor="warning" paddingX={1}>
+          <Box flexGrow={1} flexDirection="column">
+            {comment.quote !== undefined && <Text dimColor>“{comment.quote}”</Text>}
+            <Text>💬 {comment.note}</Text>
+          </Box>
+          <Button
+            key={`resolve${comment.line}`}
+            dimColor
+            onPress={async () => {
+              const fresh = await load($, file)
+              if (fresh === undefined) return
+              await save($, file, removeComment(fresh, comment))
+            }}
+          >
+            Resolve
+          </Button>
+        </Box>
+      )
     }
   })
 }

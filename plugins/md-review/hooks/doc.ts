@@ -126,6 +126,15 @@ export const blocks = (text: string): Block[] => {
   return out
 }
 
+export const paneIdFor = (file: string): string => {
+  let hash = 0x811c9dc5
+  for (let i = 0; i < file.length; i++) {
+    hash ^= file.charCodeAt(i)
+    hash = Math.imul(hash, 0x01000193) >>> 0
+  }
+  return `md-${hash.toString(16).padStart(8, '0')}`
+}
+
 export const replaceLines = (text: string, start: number, end: number, source: string): string => {
   const lines = text.split('\n')
   if (source.trim() !== '') {
