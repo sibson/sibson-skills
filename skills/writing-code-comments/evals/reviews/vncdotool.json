@@ -1,0 +1,85 @@
+{
+  "repo": "https://github.com/sibson/vncdotool",
+  "commit": "b2d323bc09f9232556d8406d861632f35ce38901",
+  "files": [
+    "ARCHITECTURE.md",
+    "DEVELOP.md"
+  ],
+  "comments": [
+    {
+      "file": "ARCHITECTURE.md",
+      "quote": "``` front ends command.py (vncdo, vnclog, vncdo-replay) mcp.py (vncdo-mcp) | \\ | library | api.py <---------------------+ | | (api imports command.parse_server…",
+      "note": "should be a mermaid ascii art is hard to grok"
+    },
+    {
+      "file": "ARCHITECTURE.md",
+      "quote": "Two styles of parser share one receive buffer. The handshake and message framing are callback states: each parks the next with `expect`, and must end by callin…",
+      "note": "should we have a follow up to make one type of parser only?"
+    },
+    {
+      "file": "ARCHITECTURE.md",
+      "quote": "`_pump` catches only the error tuple it is passed. It calls `on_done` outside that guard, so an exception from `updateRectangle` escapes `dataReceived` with no…",
+      "note": "random fact"
+    },
+    {
+      "file": "ARCHITECTURE.md",
+      "quote": "- `CursorMode` is compared by identity, so a string must be converted before it reaches the factory.",
+      "note": "lives incode"
+    },
+    {
+      "file": "ARCHITECTURE.md",
+      "quote": "- Every command's crop goes through `_requireOnScreen` first, because `Image.crop` pads an out-of-range box silently. `CopyRectDecoder` bounds its source again…",
+      "note": "not helpful ouside of context"
+    },
+    {
+      "file": "ARCHITECTURE.md",
+      "quote": "**Variants.** Scaling and the server dialects are mixins. `_mixInto` replaces `factory.protocol` with a subclass of `(mixin, factory.protocol)`, so a caller's …",
+      "note": "This introduces a concept without naming the problem"
+    },
+    {
+      "file": "DEVELOP.md",
+      "quote": "`uv run` resolves the interpreter from `.python-version`, downloading it if needed, and syncs an editable install of vncdotool plus the dev dependency group in…",
+      "note": "why describe normal uv behaviou?r"
+    },
+    {
+      "file": "DEVELOP.md",
+      "quote": "``` make servers-up make test-func ```",
+      "note": "make functional-test, avoid short forms that reduce readability"
+    },
+    {
+      "file": "DEVELOP.md",
+      "quote": "Almost everything the functional suite covers happens in a `vncdo`, `vnclog` or `vncdo-replay` subprocess, which a plain `coverage run` does not see. `patch = …",
+      "note": "explains mechinism that is already captured by code."
+    },
+    {
+      "file": "DEVELOP.md",
+      "quote": "The numbers are at the top of the run's job summary, one line per tier, with the per-file tables folded away underneath and `coverage-html` an artifact on the …",
+      "note": "why explain this?"
+    },
+    {
+      "file": "DEVELOP.md",
+      "quote": "The upload uses the `CODECOV_TOKEN` secret, which a pull request from a fork cannot read, so those runs skip it and report through the job summary alone.",
+      "note": "narrating code"
+    },
+    {
+      "file": "DEVELOP.md",
+      "quote": "Two numbers come out of replaying a captured frame against the decode path, and they are not equally trustworthy:",
+      "note": "don't leave me hanging"
+    },
+    {
+      "file": "DEVELOP.md",
+      "quote": "`bench.jsonl` is a series a person appends to deliberately. Recording refuses on a dirty tree, because a row names a commit and one measured against uncommitte…",
+      "note": "seems like too much detail for this doc ands ould live elsewhere"
+    },
+    {
+      "file": "DEVELOP.md",
+      "quote": "uv keys its project environment to the project directory, so each working tree gets **its own** `.venv` automatically; run `uv run` or `make` in it and one is …",
+      "note": "isthis unique to vncdotool?"
+    },
+    {
+      "file": "DEVELOP.md",
+      "quote": "Version lives in `[project] version` in `pyproject.toml`; `vncdotool.__version__` reads it back from the installed distribution's metadata. Always release from…",
+      "note": "unify with redbeat"
+    }
+  ]
+}

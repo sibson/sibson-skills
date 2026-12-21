@@ -1,0 +1,68 @@
+{
+  "repo": "https://github.com/sibson/redbeat",
+  "commit": "e7005cd0ab05f9341689936a71e5ba73e97b4a79",
+  "files": [
+    "DEVELOP.md",
+    "docs/architecture.md",
+    "docs/config.md"
+  ],
+  "comments": [
+    {
+      "file": "docs/architecture.md",
+      "quote": "the \"Facts kept in two places\" section",
+      "note": "This seems like followup refactoring not something that belongs in the docs"
+    },
+    {
+      "file": "DEVELOP.md",
+      "quote": "mise is used to pin the Python version (see .mise.toml)",
+      "note": "uv used now?"
+    },
+    {
+      "file": "DEVELOP.md",
+      "quote": "Each test class skips unless its variable is set: REDBEAT_TEST_REDIS_URL, REDBEAT_TEST_SENTINEL or REDBEAT_TEST_CLUSTER_NODE. make integration sets all three",
+      "note": "this lives in code does not need a doc"
+    },
+    {
+      "file": "DEVELOP.md",
+      "quote": "make integration-up / make integration / make integration-down",
+      "note": "this should be one command not three"
+    },
+    {
+      "file": "DEVELOP.md",
+      "quote": "the Linting section, make lint",
+      "note": "shouldn't need to doc this, it's discoverable"
+    },
+    {
+      "file": "DEVELOP.md",
+      "quote": "the Docs section, make docs",
+      "note": "shouldn't need to doc this, it's discoverable"
+    },
+    {
+      "file": "DEVELOP.md",
+      "quote": "the CI section, ci.yml and publish.yml",
+      "note": "shouldn't need to doc this, it's discoverable"
+    },
+    {
+      "file": "DEVELOP.md",
+      "quote": "make changes-preview, before make release",
+      "note": "make release-preview"
+    },
+    {
+      "file": "docs/config.md",
+      "quote": "the paragraph in the redbeat_lock_timeout warning box, \"Beat extends the lock at the start of every tick...\", indented so that it renders inside the box",
+      "note": "why is this a code block? (the maintainer kept the rule in the box and moved the explanation out to plain prose)"
+    }
+  ],
+  "kept_facts": [
+    "the double colon in keys is stored data",
+    "the sorted-set member is the full entry key",
+    "the score is an index, not the truth",
+    "reserve happens before publish",
+    "definition and meta are separate hash fields",
+    "keep every write pipeline idempotent",
+    "stored JSON is a wire format",
+    "no expiry on any key but the lock",
+    "only setup_schedule writes the statics set",
+    "config and connections are cached on the app"
+  ]
+}
