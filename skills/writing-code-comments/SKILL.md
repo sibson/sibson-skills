@@ -281,6 +281,9 @@ and table, ask:
    calls inside a helper. Delete the section; don't condense it. Keep a
    warning about something destructive, even when the command beside it goes,
    and keep the first steps for a newcomer when no other file gives them.
+   A tool's normal behaviour counts as found too. If the sentence would be
+   just as true in any other project that uses the tool, the tool's own docs
+   hold it: delete it, don't shorten it.
 2. **Is it documentation, or work still to do?** A list of missing tests,
    duplicated facts or planned refactoring is a backlog. Move it to the
    tracker.
@@ -297,9 +300,20 @@ What survives in an architecture doc is what no single source file shows:
 invariants a change must keep, rules that cross modules, and constraints
 imposed from outside.
 
-**Draw an order, write a fact.** When several parties act in sequence and the
-order matters, use a diagram the docs already render, such as Mermaid.
-Independent facts with no order between them stay prose.
+**An invariant needs a reader who can break it from somewhere else.** Ask
+where someone would be editing when they break it. If the code, docstring or
+error there already tells them, delete the line, however silent the failure.
+If it survives, it says what goes wrong and for whom. A true detail about one
+function, set down among rules it has no connection to, is a delete.
+
+**Name the problem before the mechanism.** A section that opens with how
+something works, such as a class, a hook or a pattern, leaves the reader
+guessing why it exists. Open with the need it meets, then how it meets it.
+
+**Draw an order or a structure, write a fact.** When several parties act in
+sequence and the order matters, or when boxes and arrows show what depends on
+what, use a diagram the docs already render, such as Mermaid. Redraw one made
+of ASCII characters. Independent facts with no order between them stay prose.
 
 Being true is not a reason to keep a section. Check the facts only in what
 survives, and run or parse every example a reader will copy.
