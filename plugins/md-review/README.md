@@ -14,6 +14,7 @@ A side pane in Claude Code for reading, editing and commenting on Markdown files
 - Hover a block for its gutter: **✎** edits that block's source in place, **💬** comments on it.
 - To comment on a passage, **highlight it in the pane and press Enter** (or right-click the highlight and choose *Comment on this in md-review*). The comment box opens under that passage; type the note and press Enter (Shift+Enter for a new line), or press **Add** beside **Cancel**.
 - **Raw** is an editor for the whole file. Enter or the toolbar's **Save** writes it to disk. If the file changed on disk after you started editing, the pane warns you first, and a second Save overwrites it.
+- **Changes N** marks what the branch changed in the file, against where it left the default branch (`origin/HEAD`, else `main`), uncommitted edits included. A green bar beside a block means added, amber means changed, and a dim *Removed:* line shows deleted text where it was. A file not yet in git counts as all added. Press it to hide or show the marks; the count is changed blocks. It refreshes within 2 s of the file changing; after a commit, press **Reload**.
 - **Send N to Claude** asks Claude to make each change a comment asks for and then delete that comment's marker.
 - The pane checks the file every 2 s, so Claude's edits show up without a reload.
 

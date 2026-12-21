@@ -126,6 +126,58 @@ export const blocks = (text: string): Block[] => {
   return out
 }
 
+export type Changes = {
+  base: string
+  added: number[]
+  changed: number[]
+  removed: { after: number; text: string }[]
+}
+
+const HUNK = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/
+
+export const parseDiff = (diff: string, base: string): Changes => {
+  const changes: Changes = { base, added: [], changed: [], removed: [] }
+  let hunk: { after: number; removed: string[] } | null = null
+  const flush = () => {
+    if (hunk !== null && hunk.removed.length > 0) {
+      changes.removed.push({ after: hunk.after, text: hunk.removed.join('\n') })
+    }
+    hunk = null
+  }
+  for (const line of diff.split('\n')) {
+    const head = HUNK.exec(line)
+    if (head) {
+      flush()
+      const oldCount = head[2] === undefined ? 1 : Number(head[2])
+      const newStart = Number(head[3])
+      const newCount = head[4] === undefined ? 1 : Number(head[4])
+      const into = oldCount === 0 ? changes.added : changes.changed
+      for (let i = 0; i < newCount; i++) into.push(newStart - 1 + i)
+      hunk = newCount === 0 ? { after: newStart - 1, removed: [] } : null
+      continue
+    }
+    if (hunk !== null && line.startsWith('-') && !line.startsWith('---')) {
+      hunk.removed.push(line.slice(1))
+    }
+  }
+  flush()
+  return changes
+}
+
+export const allAdded = (text: string, base: string): Changes => ({
+  base,
+  added: text.split('\n').map((_, i) => i),
+  changed: [],
+  removed: [],
+})
+
+export const changeOf = (changes: Changes, start: number, end: number): 'added' | 'changed' | undefined => {
+  const within = (line: number) => line >= start && line < end
+  if (changes.changed.some(within)) return 'changed'
+  if (changes.added.some(within)) return 'added'
+  return undefined
+}
+
 export const paneIdFor = (file: string): string => {
   let hash = 0x811c9dc5
   for (let i = 0; i < file.length; i++) {

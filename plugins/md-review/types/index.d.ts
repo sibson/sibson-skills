@@ -15,6 +15,16 @@ export type View = {
   pending: Pending | null
   block: BlockEdit | null
   notice: string
+  hideChanges?: boolean
+}
+
+export type FileChanges = {
+  base: string
+  added: number[]
+  changed: number[]
+  removed: { after: number; text: string }[]
+  stamp: number
+  error?: string
 }
 
 declare module 'claude-code' {
@@ -23,6 +33,7 @@ declare module 'claude-code' {
       view: StateFamily<View>
       active: string
       diagrams: Record<string, Diagram>
+      changes: Record<string, FileChanges>
       mtime: number
     }
   }

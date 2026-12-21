@@ -1,14 +1,17 @@
 import { atom, memberOf, read, update } from 'claude-code'
 import type { EngineInterface as Engine, Register } from 'claude-code'
 
-import type { BlockEdit, Diagram, View } from '../types'
+import type { BlockEdit, Diagram, FileChanges, View } from '../types'
 import {
+  allAdded,
   anchorFor,
   blocks,
+  changeOf,
   comments,
   insertComment,
   linesOf,
   paneIdFor,
+  parseDiff,
   quoteOf,
   removeComment,
   replaceLines,
@@ -26,8 +29,52 @@ const diagrams = atom(
   {} as Record<string, Diagram>,
 )
 const mtime = atom({ plugin: 'md-review', key: 'mtime' } as const, 0)
+const changes = atom(
+  { plugin: 'md-review', key: 'changes' } as const,
+  {} as Record<string, FileChanges>,
+)
 
 const rendering = new Set<string>()
+const diffing = new Set<string>()
+
+const DIFF_SCRIPT = [
+  'cd "$(dirname "$1")" || exit 3',
+  'f="$(basename "$1")"',
+  'ref="$(git rev-parse --abbrev-ref origin/HEAD 2>/dev/null)"',
+  '[ -n "$ref" ] || ref=main',
+  'base="$(git merge-base HEAD "$ref")" || exit 4',
+  'echo "BASE $ref"',
+  'if git ls-files --error-unmatch -- "$f" >/dev/null 2>&1; then',
+  '  git diff --no-color --no-ext-diff -U0 "$base" -- "$f"',
+  'else',
+  '  echo UNTRACKED',
+  'fi',
+].join('\n')
+
+const computeChanges = async ($: Engine, file: string) => {
+  if (diffing.has(file)) return
+  const stamp = await read($, mtime)
+  if ((await read($, changes))[file]?.stamp === stamp) return
+  diffing.add(file)
+  const text = (await load($, file)) ?? ''
+  let result: FileChanges
+  try {
+    const ran = await $.process.run(['/bin/sh', '-c', DIFF_SCRIPT, 'md-review', file], { timeoutMs: 20000 })
+    const [first = '', ...rest] = ran.stdout.split('\n')
+    const base = first.startsWith('BASE ') ? first.slice(5) : ''
+    if (ran.exitCode !== 0 || base === '') {
+      result = { base, added: [], changed: [], removed: [], stamp, error: 'not in a git branch' }
+    } else if (rest[0] === 'UNTRACKED') {
+      result = { ...allAdded(text, base), stamp }
+    } else {
+      result = { ...parseDiff(rest.join('\n'), base), stamp }
+    }
+  } catch (error) {
+    result = { base: '', added: [], changed: [], removed: [], stamp, error: String(error) }
+  }
+  diffing.delete(file)
+  await update($, changes, all => ({ ...all, [file]: result }))
+}
 
 const getView = async ($: Engine, id: string): Promise<View> => (await read($, memberOf(views, { requestId: id }))) ?? EMPTY
 
@@ -105,6 +152,7 @@ const openFile = async ($: Engine, file: string, from?: string) => {
   await update($, active, () => id)
   await update($, mtime, () => Date.now())
   await $.ui.open({ id, title: trimmed.split('/').pop() || 'Markdown' })
+  await computeChanges($, trimmed)
   if (from === BLANK_PANE) {
     try {
       await $.ui.close({ id: BLANK_PANE })
@@ -227,11 +275,15 @@ export const register: Register = on => {
     $.clock.every(2000, async () => {
       const seen = await read($, mtime)
       let newest = seen
+      const files: string[] = []
       for (const pane of await $.ui.panes()) {
         const { path: file } = await getView($, pane.id)
-        if (file !== '') newest = Math.max(newest, await statMtime($, file))
+        if (file === '') continue
+        files.push(file)
+        newest = Math.max(newest, await statMtime($, file))
       }
       if (newest > seen) await update($, mtime, () => newest)
+      for (const file of files) await computeChanges($, file)
     })
     return next(e)
   })
@@ -295,6 +347,7 @@ export const register: Register = on => {
     const { path: file, mode: view, draft: editing, pending: asking, block: edit, notice: message } = current
     const rendered = await read($, diagrams)
     await read($, mtime)
+    const allChanges = await read($, changes)
 
     const pathRow = (
       <Input
@@ -327,6 +380,14 @@ export const register: Register = on => {
 
     const count = comments(text).length
     const dirty = editing !== null && editing.text !== text
+    const fileChanges = allChanges[file]
+    const marks = fileChanges !== undefined && fileChanges.error === undefined ? fileChanges : undefined
+    const showChanges = marks !== undefined && current.hideChanges !== true
+    const changedBlocks =
+      marks === undefined
+        ? 0
+        : blocks(text).filter(item => item.kind !== 'comment' && changeOf(marks, item.start, item.end) !== undefined)
+            .length
     const toolbar = (
       <Box flexDirection="row" gap={1} flexWrap="wrap">
         <Button
@@ -351,6 +412,16 @@ export const register: Register = on => {
         {view === 'raw' && dirty && (
           <Button key="revert" dimColor onPress={() => patch($, id, () => ({ draft: null, notice: '' }))}>
             Revert
+          </Button>
+        )}
+        {marks !== undefined && (
+          <Button
+            key="changes"
+            label={`Changes against ${marks.base}`}
+            variant={showChanges ? 'primary' : undefined}
+            onPress={() => patch($, id, one => ({ hideChanges: one.hideChanges !== true }))}
+          >
+            {`Changes ${changedBlocks}`}
           </Button>
         )}
         <Button key="reload" dimColor onPress={() => update($, mtime, () => Date.now())}>
@@ -427,6 +498,11 @@ export const register: Register = on => {
       item.kind === 'comment' ? item.comment.line : item.start
     const placeAfter =
       asking === null ? -1 : items.reduce((found, item, i) => (itemStart(item) < asking.at ? i : found), -1)
+    const removedAfter = new Map<number, { after: number; text: string }[]>()
+    for (const gone of showChanges ? marks.removed : []) {
+      const at = items.reduce((found, item, i) => (itemStart(item) <= gone.after ? i : found), -1)
+      removedAfter.set(at, [...(removedAfter.get(at) ?? []), gone])
+    }
     const commentBox = asking !== null && (
       <Box
         key="pending"
@@ -472,12 +548,26 @@ export const register: Register = on => {
           <Text color="warning">Unsaved raw edits: switch to Raw to save or revert them.</Text>
         )}
         {placeAfter < 0 && commentBox}
+        {(removedAfter.get(-1) ?? []).map(drawRemoved)}
         {items.flatMap((item, i) => {
-          const drawn = drawItem(item, i)
-          return i === placeAfter && commentBox ? [drawn, commentBox] : [drawn]
+          const drawn = [drawItem(item, i), ...(removedAfter.get(i) ?? []).map(drawRemoved)]
+          return i === placeAfter && commentBox ? [...drawn, commentBox] : drawn
         })}
       </Box>
     )
+
+    function drawRemoved(gone: { after: number; text: string }) {
+      return (
+        <Box key={`removed${gone.after}`} flexDirection="row" gap={1}>
+          <Box width={1} flexShrink={0} backgroundColor="diffRemoved" />
+          <Box flexGrow={1} flexShrink={1}>
+            <Text color="diffRemoved" dimColor>
+              {`Removed: ${quoteOf(gone.text)}`}
+            </Text>
+          </Box>
+        </Box>
+      )
+    }
 
     function drawItem(item: (typeof items)[number], i: number) {
       if (item.kind === 'md' || item.kind === 'mermaid') {
@@ -541,8 +631,15 @@ export const register: Register = on => {
           }
         }
         const source = linesOf(text ?? '', item.start, item.end)
+        const change = showChanges ? changeOf(marks, item.start, item.end) : undefined
         return (
           <Box key={item.key} flexDirection="row" gap={1} hover={{ backgroundColor: 'userMessageBackground' }}>
+            <Box
+              key={`bar${item.start}`}
+              width={1}
+              flexShrink={0}
+              backgroundColor={change === 'added' ? 'diffAdded' : change === 'changed' ? 'warning' : undefined}
+            />
             <Box flexGrow={1} flexShrink={1} flexDirection="column">
               {body}
             </Box>

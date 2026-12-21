@@ -4,9 +4,11 @@ import type { TestBody } from 'claude-code/testing'
 import {
   anchorFor,
   blocks,
+  changeOf,
   comments,
   insertComment,
   paneIdFor,
+  parseDiff,
   quoteOf,
   removeComment,
   replaceLines,
@@ -53,7 +55,7 @@ const paneFor = (file: string) =>
     },
   }) as const
 
-const fakeDisk = (on: Parameters<TestBody>[1], files: Record<string, string>) => {
+const fakeDisk = (on: Parameters<TestBody>[1], files: Record<string, string>, git?: string) => {
   const disk = { ...files }
   const opened: string[] = []
   on('command.register', () => ({ value: { command: 'md-review' } }))
@@ -79,8 +81,33 @@ const fakeDisk = (on: Parameters<TestBody>[1], files: Record<string, string>) =>
     disk[e.path] = e.text
     return { value: undefined }
   })
+  on('process.run', () => ({
+    value: {
+      exitCode: git === undefined ? 1 : 0,
+      stdout: git ?? '',
+      stderr: git === undefined ? 'not a git repository' : '',
+      isStdoutTruncated: false,
+      isStderrTruncated: false,
+    },
+  }))
   return { disk, opened }
 }
+
+const DIFF = [
+  'diff --git c/docs/config.md w/docs/config.md',
+  'index 1111111..2222222 100644',
+  '--- c/docs/config.md',
+  '+++ w/docs/config.md',
+  '@@ -3 +3,2 @@',
+  '-Intro text.',
+  '+Intro text with a **bold** word',
+  '+that wraps onto a second line.',
+  '@@ -7,0 +8 @@',
+  '+- Use a [URL](https://example.com) for the broker.',
+  '@@ -12,2 +13,0 @@',
+  '-A paragraph that went away',
+  '-over two lines.',
+].join('\n')
 
 const openTab = async ($: Parameters<TestBody>[0], file: string) => {
   await $.tool.call({ tool: 'mcp__md-review__open', path: file })
@@ -105,6 +132,36 @@ test('blocks split out markers and mermaid fences, not markers inside code', asy
   expect(comments(DOC)).toEqual([
     { line: 8, raw: '“Use a URL” say which scheme', quote: 'Use a URL', note: 'say which scheme' },
   ])
+})
+
+test('a diff becomes added, changed and removed lines', async () => {
+  const changes = parseDiff(DIFF, 'origin/main')
+  expect(changes).toEqual({
+    base: 'origin/main',
+    added: [7],
+    changed: [2, 3],
+    removed: [{ after: 12, text: 'A paragraph that went away\nover two lines.' }],
+  })
+  expect(changeOf(changes, 2, 4)).toBe('changed')
+  expect(changeOf(changes, 7, 8)).toBe('added')
+  expect(changeOf(changes, 0, 1)).toBeUndefined()
+})
+
+test('the pane marks blocks changed on the branch and can hide the marks', async ($, on) => {
+  fakeDisk(on, { [PATH]: DOC }, `BASE origin/main\n${DIFF}\n`)
+
+  await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
+  const ui = await openTab($, PATH)
+  expect((await ui.find({ type: 'Button', key: 'changes' }))?.text).toContain('Changes 2')
+  expect((await ui.find({ type: 'Box', key: 'bar2' }))?.props.backgroundColor).toBe('warning')
+  expect((await ui.find({ type: 'Box', key: 'bar7' }))?.props.backgroundColor).toBe('diffAdded')
+  expect((await ui.find({ type: 'Box', key: 'bar0' }))?.props.backgroundColor).toBeUndefined()
+  expect((await ui.find({ type: 'Text', text: /Removed: A paragraph/ }))?.text).toContain('over two lines.')
+
+  await ui.press({ key: 'changes' })
+  expect((await ui.find({ type: 'Box', key: 'bar2' }))?.props.backgroundColor).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /Removed:/ })).toBeUndefined()
+  await ui.unmount()
 })
 
 test('a highlight anchors after its paragraph, through markdown syntax', async () => {
@@ -200,7 +257,9 @@ test('a highlight opens the comment box under that passage', async ($, on) => {
   const ui = await openTab($, PATH)
   await ui.press({ key: 'note-2' })
 
-  const order = (await ui.findAll({ type: 'Box' })).map(box => box.key).filter(Boolean)
+  const order = (await ui.findAll({ type: 'Box' }))
+    .map(box => box.key ?? '')
+    .filter(key => /^(md\d+|pending)$/.test(key))
   expect(order.indexOf('pending')).toBe(order.indexOf('md2') + 1)
   await ui.unmount()
 })
