@@ -48,6 +48,11 @@ They are not part of the plugin.
     claude plugin marketplace add sibson/sibson-skills
     claude plugin install sibson-skills@sibson-skills --scope user
 
+The plugins carry no `version`, so Claude Code versions them by commit: every
+merge to `main` is an update that `claude plugin update` and auto-update pick
+up. Don't add one back; a fixed version hides every later commit until it is
+bumped.
+
 Run those on a local machine, and in the setup script of each cloud
 environment that should have the skills. A repo can also declare the
 marketplace in `.claude/settings.json` (`extraKnownMarketplaces` and
