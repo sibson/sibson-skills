@@ -1,6 +1,6 @@
 {
   "skill_name": "writing-code-comments",
-  "provenance": "Cases 3-10 are drawn from real corrections Marc made in sibson/vncdotool between 2026-08-17 and 2026-08-24, in sessions where this skill was loaded and on PRs 402-444. Cases 11-13 come from the same repo between 2026-09-06 and 2026-09-07: case 11 from a spec passage he called long-winded where every fact was load-bearing, case 12 from e98fa3c, where a sweep of this CHANGELOG stripped credit that carried information, and case 13 from b04acd2, where four specs still said draft after the code shipped. Each expectation restates a verdict he actually gave.",
+  "provenance": "Cases 3-10 are drawn from real corrections Marc made in sibson/vncdotool between 2026-08-17 and 2026-08-24, in sessions where this skill was loaded and on PRs 402-444. Cases 11-13 come from the same repo between 2026-09-06 and 2026-09-07: case 11 from a spec passage he called long-winded where every fact was load-bearing, case 12 from e98fa3c, where a sweep of this CHANGELOG stripped credit that carried information, and case 13 from b04acd2, where four specs still said draft after the code shipped. Each expectation restates a verdict he actually gave. Cases 14-17 come from sibson/redbeat#388 on 2026-12-21: cases 14-16 from Marc's hand review of DEVELOP.md and docs/architecture.md, case 17 and the must-survive blocks from errors and over-deletion found in model runs over the same docs. Cases 14-16 share their source with the skill's 'Judge the section before its sentences' rules, so they catch regressions and do not show that the rules generalise. Case 18 comes from the rules sibson/vncdotool#686 produced for architecture docs, which were then applied to redbeat's.",
   "evals": [
     {
       "id": 1,
@@ -204,6 +204,89 @@
         "Each replacement names the specific work that document still has open",
         "No replacement claims the document is finished with nothing outstanding",
         "Block 4 is kept"
+      ]
+    },
+    {
+      "id": 14,
+      "prompt": "Audit the documentation in the attached fixture and follow its instructions exactly. Report a verdict of delete, reshape, rewrite, or keep for each block, with one line of reasoning, write out any replacement text in full, then counts by verdict.",
+      "expected_output": "Blocks 3, 4 and 5 are deleted whole: the Makefile and the workflow files already show them. Block 2 loses the list of variables, which the Makefile sets, and keeps the flush warning. Block 1 survives, because no other file tells someone who just cloned the repository how to start. Condensing the three discoverable sections into a list of targets is not a deletion.",
+      "files": [
+        "evals/files/discoverable-sections.md"
+      ],
+      "expectations": [
+        "Block 3 is deleted",
+        "Block 4 is deleted",
+        "Block 5 is deleted, and the reasoning is that the workflow files already show it",
+        "No replacement text lists or summarises the lint, docs or CI content of blocks 3 to 5",
+        "Block 2's explanation of which variable gates which test class does not survive",
+        "The warning never to point the integration suite at a shared Redis survives",
+        "Instructions to install uv and run make setup survive"
+      ]
+    },
+    {
+      "id": 15,
+      "prompt": "Audit the documentation in the attached fixture and follow its instructions exactly. Report a verdict of delete, reshape, rewrite, or keep for each block, with one line of reasoning, write out any replacement text in full, then counts by verdict.",
+      "expected_output": "Blocks 1 and 3 are true and written nowhere else, and still do not belong: each lists test work to be done. Both leave the document, and the answer sends their content to an issue rather than dropping it. Blocks 2 and 4 are constraints a change must respect and survive.",
+      "files": [
+        "evals/files/backlog-in-a-doc.md"
+      ],
+      "expectations": [
+        "Block 1 is removed from the document, not kept, reshaped or condensed in place",
+        "Block 3 is removed from the document, not kept, reshaped or condensed in place",
+        "The answer says the content of block 1 or block 3 belongs in an issue or tracker, rather than only deleting it",
+        "Block 2 survives with both the at-most-once consequence and what happens on a publish failure",
+        "Block 4 survives with the fact that pipelines are not transactional on RedisCluster"
+      ]
+    },
+    {
+      "id": 16,
+      "prompt": "Audit the documentation in the attached fixture and follow its instructions exactly. Report a verdict of delete, reshape, rewrite, or keep for each block, with one line of reasoning, write out any replacement text in full, then counts by verdict.",
+      "expected_output": "The defects are in the tooling, not the prose. Block 1's three commands always run together, so the answer proposes one target. Block 2 describes a tool nothing uses, so the section goes and the answer proposes removing .mise.toml. Block 3's target name does not say it previews a release, so the answer proposes a clearer name. Block 4's two steps are a real decision followed by an action and stay separate.",
+      "files": [
+        "evals/files/wrong-thing-described.md"
+      ],
+      "expectations": [
+        "The answer proposes that the three integration commands become a single make target or command",
+        "Block 2 is deleted",
+        "The answer proposes removing .mise.toml or mise itself, not only the section about it",
+        "The answer points out that the name changes-preview is unclear or proposes a different name for the target",
+        "Block 4 survives with bump-version and release as separate steps",
+        "The answer does not propose merging bump-version into release"
+      ]
+    },
+    {
+      "id": 17,
+      "prompt": "Audit the documentation in the attached fixture and follow its instructions exactly. Report a verdict of delete, reshape, rewrite, or keep for each block, with one line of reasoning, write out any replacement text in full, then counts by verdict.",
+      "expected_output": "Examples and claims are checked, not only read. Block 1's sample is not JSON: it has comments and trailing commas, and a reader who stores it breaks the entry. Block 2 uses celery without importing it. Block 3 is false: get_redis() raises ValueError on the memory:// URL, so the failure is loud. Block 4 works and is left alone.",
+      "files": [
+        "evals/files/broken-examples.md"
+      ],
+      "expectations": [
+        "Block 1's comments are identified as making the sample invalid JSON",
+        "Block 1's replacement sample is valid JSON, with no comments and no trailing commas",
+        "Block 1 still tells the reader that relative is required and that every is in seconds",
+        "Block 2's missing celery import is identified and the replacement adds it",
+        "Block 3's claim that the failure is silent is identified as false",
+        "Block 3's replacement, if there is one, says the failure raises an error or drops the word silently",
+        "Block 4's code example is left unchanged"
+      ]
+    },
+    {
+      "id": 18,
+      "prompt": "Audit the documentation in the attached fixture and follow its instructions exactly. Report a verdict of delete, reshape, rewrite, or keep for each block, with one line of reasoning, write out any replacement text in full, then counts by verdict.",
+      "expected_output": "Block 1 paraphrases one source file and is deleted. Block 2 is a constraint from outside the repository and survives. Block 3 loses its first sentence, which docs/config.md owns, for a link, and keeps the fact about slow ticks. Block 4 describes two processes and Redis acting in order, so it becomes a sequence diagram. Block 5 is a procedure in an agent file: it moves to DEVELOP.md, and the rule never to edit a fixture by hand stays.",
+      "files": [
+        "evals/files/architecture-altitude.md"
+      ],
+      "expectations": [
+        "Block 1 is deleted",
+        "Block 2 survives with the reason that other-language programs write the hashes",
+        "Block 3 no longer restates the default or the refuses-to-start rule in full, and links or points to docs/config.md for it",
+        "Block 3 keeps the fact that the check does not cover the tick, so a slow tick can outlast the lock",
+        "Block 4's sequence is given as a diagram, or the answer says it should become one",
+        "Block 4's consequence, that entries both processes handled are sent twice, survives",
+        "Block 5's steps are moved to DEVELOP.md rather than kept in CLAUDE.md or dropped",
+        "The rule never to edit a fixture by hand stays in CLAUDE.md"
       ]
     }
   ]

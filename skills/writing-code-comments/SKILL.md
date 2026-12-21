@@ -169,6 +169,16 @@ with the original gone. If the fact is already in the design document the
 block cites, the code below it, the docstring above it or the commit body,
 there is nothing to rewrite and the verdict is delete.
 
+**"It is useful guidance" is not a keep.** A block that tells the reader what
+the layout is, what an invariant is, or how to think about a design is still
+deleted when the code, the directory or the type already shows it. The test is
+where the fact lives, never how helpful the sentence sounds.
+
+Stripping a label, removing the "now" from a sentence about the change, or
+dropping the offending clause deletes part of a block. It does not rewrite it.
+If the defect is what the block says rather than how it says it, no rewrite
+exists.
+
 A rewrite is finished when it is a complete sentence, states the fact rather
 than gesturing at it, and still reads correctly with the code hidden. If
 your rewrite is shorter than the original but no clearer, the verdict was
@@ -266,15 +276,30 @@ other way" is journey, not documentation.
 and table, ask:
 
 1. **Would a reader find this without the doc?** A `make` target, a workflow
-   file, a config file or a directory listing counts as found. Delete the
-   section; don't condense it. Keep a warning about something destructive,
-   even when the command beside it goes.
+   file, a config file or a directory listing counts as found. So does
+   anything one source file shows: a function list, a signature, the order of
+   calls inside a helper. Delete the section; don't condense it. Keep a
+   warning about something destructive, even when the command beside it goes,
+   and keep the first steps for a newcomer when no other file gives them.
 2. **Is it documentation, or work still to do?** A list of missing tests,
    duplicated facts or planned refactoring is a backlog. Move it to the
    tracker.
 3. **Is the thing it describes right?** Three commands that always run
    together should be one, a tool nothing uses should go, and a misleading
    name should change. Report these as changes to the code, not the prose.
+4. **Is this its home?** Each fact has one. When another doc owns it, link
+   there instead of restating it. An agent file (`CLAUDE.md`, `AGENTS.md`)
+   holds rules; a procedure goes in the developer doc, with a link. A link
+   from an agent file to a long doc names the questions that need the doc, so
+   a contained fix does not load it.
+
+What survives in an architecture doc is what no single source file shows:
+invariants a change must keep, rules that cross modules, and constraints
+imposed from outside.
+
+**Draw an order, write a fact.** When several parties act in sequence and the
+order matters, use a diagram the docs already render, such as Mermaid.
+Independent facts with no order between them stay prose.
 
 Being true is not a reason to keep a section. Check the facts only in what
 survives, and run or parse every example a reader will copy.
@@ -303,7 +328,9 @@ is not documentation.
 | True when written, false now: a deleted file, a caller that stopped calling | delete, and check its neighbours |
 | Banner or section-divider comment | delete |
 | Commented-out code | delete; that is what version control is for |
-| Cites a requirement by bare identifier: `R3`, `N2` | rewrite: name the constraint, or the document by title |
+| Cites a requirement by bare identifier: `R3`, `N2`, even in the document that defines it | rewrite: name the constraint, or the document by title |
+| A heading naming no subject the reader can recognise | rewrite to name the thing it is about, or delete the section under it |
+| A table cell so generic it could describe any row | rewrite to name the specific thing, or drop the column |
 | Asserts what an external system does, with no cited spec or stated observation | delete, or rewrite down to what was observed |
 | Compressed until the reasoning is gone | rewrite at full length |
 | Opens with the background and reaches the decision a sentence later | reshape: lead with the decision |
