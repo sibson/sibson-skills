@@ -7,11 +7,13 @@ import {
   changeOf,
   comments,
   insertComment,
+  linkDefinitions,
   paneIdFor,
   parseDiff,
   quoteOf,
   removeComment,
   replaceLines,
+  withDefinitions,
 } from '../hooks/doc'
 
 const PATH = '/repo/.claude/worktrees/x/docs/config.md'
@@ -170,6 +172,46 @@ test('a highlight anchors after its paragraph, through markdown syntax', async (
   expect(anchorFor(DOC, 'Use a URL for the broker')).toBe(9)
   expect(anchorFor(DOC, 'Redis')).toBe(6)
   expect(anchorFor(DOC, 'nowhere in the file')).toBeUndefined()
+})
+
+test('a block carries the link definitions it uses from elsewhere in the file', async () => {
+  const doc = [
+    'See [issue',
+    '#230][Issue-230] and [docs][].',
+    '',
+    'No links here.',
+    '',
+    '```',
+    '[docs]: https://example.com/in-code',
+    '```',
+    '',
+    '[issue-230]: https://example.com/230',
+    '[docs]: https://example.com/docs "Docs"',
+    '[^1]: a footnote',
+  ].join('\n')
+  const definitions = linkDefinitions(doc)
+  const [linked = '', plain = '', , own = ''] = blocks(doc).map(b => (b.kind === 'md' ? b.text : ''))
+  expect(withDefinitions(linked, definitions)).toBe(
+    `${linked}\n\n[issue-230]: https://example.com/230\n[docs]: https://example.com/docs "Docs"`,
+  )
+  expect(withDefinitions(plain, definitions)).toBe(plain)
+  expect(withDefinitions(own, definitions)).toBe(own)
+})
+
+test('the pane draws a block with the definitions its links need', async ($, on) => {
+  fakeDisk(on, { [PATH]: 'See [issue #230][issue-230].\n\n[issue-230]: https://example.com/230\n' })
+
+  await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
+  const ui = await openTab($, PATH)
+  expect((await ui.find({ type: 'Markdown', key: 'md-body0' }))?.props.text).toBe(
+    'See [issue #230][issue-230].\n\n[issue-230]: https://example.com/230',
+  )
+  await ui.unmount()
+})
+
+test('a highlight anchors through reference links', async () => {
+  const doc = 'See [issue\n#230][issue-230] and [docs][] or [guide].\n\nNext.\n'
+  expect(anchorFor(doc, 'See issue #230 and docs or guide.')).toBe(2)
 })
 
 test('a comment inserts with its quote and resolves away', async () => {

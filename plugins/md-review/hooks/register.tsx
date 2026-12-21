@@ -10,11 +10,13 @@ import {
   comments,
   insertComment,
   linesOf,
+  linkDefinitions,
   paneIdFor,
   parseDiff,
   quoteOf,
   removeComment,
   replaceLines,
+  withDefinitions,
 } from './doc'
 
 const BLANK_PANE = 'md-review'
@@ -477,6 +479,7 @@ export const register: Register = on => {
     }
 
     const items = blocks(text)
+    const definitions = linkDefinitions(text)
     const hashes = await Promise.all(
       items.map(item => (item.kind === 'mermaid' ? hashOf(item.source) : Promise.resolve(''))),
     )
@@ -602,7 +605,7 @@ export const register: Register = on => {
         }
         let body
         if (item.kind === 'md') {
-          body = <Markdown key={`md-body${item.start}`} text={item.text} />
+          body = <Markdown key={`md-body${item.start}`} text={withDefinitions(item.text, definitions)} />
         } else {
           const diagram = rendered[hashes[i] ?? '']
           const bytes = diagram?.png === undefined ? undefined : pngBytes.get(diagram.png)

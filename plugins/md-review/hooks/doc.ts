@@ -126,6 +126,28 @@ export const blocks = (text: string): Block[] => {
   return out
 }
 
+const DEFINITION = /^ {0,3}\[(?!\^)((?:\\.|[^\]\\])+)\]:\s*\S/
+
+const labelKey = (label: string) => label.replace(/\s+/g, ' ').trim().toLowerCase()
+
+export const linkDefinitions = (text: string): Map<string, string> => {
+  const lines = text.split('\n')
+  const { inFence } = scan(lines)
+  const found = new Map<string, string>()
+  lines.forEach((line, i) => {
+    const label = inFence[i] ? undefined : DEFINITION.exec(line)?.[1]
+    if (label !== undefined && !found.has(labelKey(label))) found.set(labelKey(label), line)
+  })
+  return found
+}
+
+export const withDefinitions = (text: string, definitions: Map<string, string>): string => {
+  const flat = labelKey(text)
+  const own = linkDefinitions(text)
+  const used = [...definitions].filter(([label]) => !own.has(label) && flat.includes(`[${label}]`))
+  return used.length === 0 ? text : `${text}\n\n${used.map(([, line]) => line).join('\n')}`
+}
+
 export type Changes = {
   base: string
   added: number[]
@@ -210,8 +232,9 @@ export const comments = (text: string): Comment[] =>
 const normalize = (s: string): string =>
   s
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\]\[[^\]]*\]/g, ']')
     .replace(/^\s*(?:[-+*]|\d+[.)])\s+/, '')
-    .replace(/[*_`~#>|\\]/g, '')
+    .replace(/[*_`~#>|\\[\]]/g, '')
     .replace(/\s+/g, ' ')
     .trim()
     .toLowerCase()
