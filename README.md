@@ -23,6 +23,15 @@ file edit, a jscpd check that tells the agent when the edit copied code
 already in the repository. It needs `npx` and warns when it cannot run. See
 `specs/duplicate-code-hook.md`.
 
+## Mods
+
+`plugins/<name>/` holds Claude Code mods, each its own plugin in this
+marketplace, installed separately from the skills.
+
+- `plugins/md-review` — a side pane to read, edit and comment on a Markdown
+  file; comments are inline `<!-- review: -->` markers Claude can act on.
+  `claude plugin install md-review@sibson-skills --scope user`
+
 ## Ideas
 
 `ideas/<name>.md` holds patterns too large or too one-off to be a skill: a

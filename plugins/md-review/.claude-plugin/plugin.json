@@ -1,0 +1,6 @@
+{
+  "name": "md-review",
+  "version": "0.1.0",
+  "description": "A side pane to read, edit and comment on a Markdown file; comments are inline <!-- review: --> markers Claude can act on",
+  "types": "./types/index.d.ts"
+}
