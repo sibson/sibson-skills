@@ -1,7 +1,7 @@
 import { atom, memberOf, read, update } from 'claude-code'
 import type { EngineInterface as Engine, Register } from 'claude-code'
 
-import type { BlockEdit, Diagram, FileChanges, View } from '../types'
+import type { BlockEdit, Diagram, FileChanges, Typed, View } from '../types'
 import {
   allAdded,
   anchorFor,
@@ -35,9 +35,10 @@ const ADMONITION_COLORS: Record<string, 'warning' | 'error' | 'success'> = {
   success: 'success',
 }
 
-const EMPTY: View = { path: '', mode: 'rendered', draft: null, pending: null, block: null, notice: '' }
+const EMPTY: View = { path: '', mode: 'rendered', pending: null, block: null, notice: '' }
 
 const views = atom({ plugin: 'md-review', key: 'view' } as const, EMPTY)
+const typed = atom({ plugin: 'md-review', key: 'typed' } as const, {} as Record<string, Typed>)
 const active = atom({ plugin: 'md-review', key: 'active' } as const, BLANK_PANE)
 const diagrams = atom(
   { plugin: 'md-review', key: 'diagrams' } as const,
@@ -49,6 +50,7 @@ const changes = atom(
   {} as Record<string, FileChanges>,
 )
 
+const typing = new Map<string, Typed>()
 const rendering = new Set<string>()
 const diffing = new Set<string>()
 
@@ -99,6 +101,20 @@ const patch = ($: Engine, id: string, change: (current: View) => Partial<View>) 
     return { ...base, ...change(base) }
   })
 
+const typedIn = (id: string): Typed => typing.get(id) ?? {}
+
+const setTyped = ($: Engine, id: string, change: Partial<Typed>) => {
+  const next = { ...typedIn(id), ...change }
+  typing.set(id, next)
+  return update($, typed, all => ({ ...all, [id]: next }))
+}
+
+const restoreTyped = async ($: Engine) => {
+  for (const [id, was] of Object.entries(await read($, typed))) {
+    if (!typing.has(id)) typing.set(id, was)
+  }
+}
+
 const say = ($: Engine, id: string, notice: string) => patch($, id, () => ({ notice }))
 
 const statMtime = async ($: Engine, file: string): Promise<number> => {
@@ -123,21 +139,21 @@ const save = async ($: Engine, file: string, text: string) => {
 }
 
 const saveDraft = async ($: Engine, id: string) => {
-  const { path: file, draft: current } = await getView($, id)
-  if (current === null) return
+  const { path: file } = await getView($, id)
+  const current = typedIn(id).raw
+  if (current === undefined) return
   const onDisk = await statMtime($, file)
   if (onDisk > current.baseMtime) {
-    await patch($, id, () => ({
-      notice: 'The file changed on disk since you started editing. Save again to overwrite, or Revert.',
-      draft: { ...current, baseMtime: onDisk },
-    }))
+    await setTyped($, id, { raw: { ...current, baseMtime: onDisk } })
+    await say($, id, 'The file changed on disk since you started editing. Save again to overwrite, or Revert.')
     return
   }
   await save($, file, current.text)
-  await patch($, id, () => ({ draft: null, notice: '' }))
+  if (typedIn(id).raw === current) await setTyped($, id, { raw: undefined })
+  await say($, id, '')
 }
 
-const saveBlock = async ($: Engine, id: string, edit: BlockEdit) => {
+const saveBlock = async ($: Engine, id: string, edit: BlockEdit, next: string) => {
   const { path: file } = await getView($, id)
   const fresh = await load($, file)
   if (fresh === undefined) return
@@ -145,13 +161,15 @@ const saveBlock = async ($: Engine, id: string, edit: BlockEdit) => {
     await say($, id, 'That block changed on disk while you edited it. Copy your text, then Cancel and edit again.')
     return
   }
-  await save($, file, replaceLines(fresh, edit.start, edit.end, edit.text))
+  await save($, file, replaceLines(fresh, edit.start, edit.end, next))
+  await setTyped($, id, { block: undefined })
   await patch($, id, () => ({ block: null, notice: '' }))
 }
 
 const saveComment = async ($: Engine, id: string, note: string) => {
   const { path: file, pending } = await getView($, id)
   await patch($, id, () => ({ pending: null }))
+  await setTyped($, id, { comment: undefined })
   if (pending === null || note.trim() === '') return
   const fresh = await load($, file)
   if (fresh === undefined) return
@@ -194,16 +212,16 @@ const startComment = async ($: Engine, id: string, selection: string | undefined
 }
 
 const openComment = async ($: Engine, id: string, quote: string, at: number) => {
-  await patch($, id, () => ({ notice: '', block: null, mode: 'rendered', pending: { quote, at, text: '' } }))
-  await focusOnce($, id, 'comment-text')
+  if ((await getView($, id)).pending?.at !== at) await setTyped($, id, { comment: undefined })
+  await setTyped($, id, { block: undefined })
+  await patch($, id, () => ({ notice: '', block: null, mode: 'rendered', pending: { quote, at } }))
+  focusSoon($, id, commentKey(at))
 }
 
-const focusOnce = async ($: Engine, id: string, key: string) => {
-  try {
-    await $.ui.focus({ requestId: id, key })
-  } catch {
-    return
-  }
+const commentKey = (at: number) => `comment-text${at}`
+
+const focusSoon = ($: Engine, id: string, key: string) => {
+  void $.ui.focus({ requestId: id, key }).catch(() => undefined)
 }
 
 const PX_PER_COLUMN = 7.5
@@ -267,6 +285,7 @@ const renderDiagram = async ($: Engine, hash: string, source: string) => {
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
+    await restoreTyped($)
     await $.command.register({
       name: 'md-review',
       description: 'Open a Markdown file in the review pane, one tab per file: /md-review <path>',
@@ -359,7 +378,7 @@ export const register: Register = on => {
     const { Box, Text, Button, Input, Markdown, Code } = table
     const Image = 'Image' in table ? table.Image : undefined
     const current = (await read($, memberOf(views, e))) ?? EMPTY
-    const { path: file, mode: view, draft: editing, pending: asking, block: edit, notice: message } = current
+    const { path: file, mode: view, pending: asking, block: edit, notice: message } = current
     const rendered = await read($, diagrams)
     await read($, mtime)
     const allChanges = await read($, changes)
@@ -383,6 +402,7 @@ export const register: Register = on => {
       )
     }
 
+    const shownMtime = await statMtime($, file)
     const text = await load($, file)
     if (text === undefined) {
       return (
@@ -394,7 +414,7 @@ export const register: Register = on => {
     }
 
     const count = comments(text).length
-    const dirty = editing !== null && editing.text !== text
+    const editing = typedIn(id).raw
     const fileChanges = allChanges[file]
     const marks = fileChanges !== undefined && fileChanges.error === undefined ? fileChanges : undefined
     const showChanges = marks !== undefined && current.hideChanges !== true
@@ -420,12 +440,19 @@ export const register: Register = on => {
           Raw
         </Button>
         {view === 'raw' && (
-          <Button key="save" variant={dirty ? 'primary' : undefined} onPress={() => saveDraft($, id)}>
-            {dirty ? 'Save' : 'Saved'}
+          <Button key="save" variant="primary" onPress={() => saveDraft($, id)}>
+            Save
           </Button>
         )}
-        {view === 'raw' && dirty && (
-          <Button key="revert" dimColor onPress={() => patch($, id, () => ({ draft: null, notice: '' }))}>
+        {view === 'raw' && (
+          <Button
+            key="revert"
+            dimColor
+            onPress={async () => {
+              await setTyped($, id, { raw: undefined })
+              await patch($, id, one => ({ notice: '', reverts: (one.reverts ?? 0) + 1 }))
+            }}
+          >
             Revert
           </Button>
         )}
@@ -473,17 +500,13 @@ export const register: Register = on => {
           {toolbar}
           {status}
           <Input
-            key="raw-text"
+            key={`raw-text${current.reverts ?? ''}`}
             rows={rows}
             value={editing?.text ?? text}
             submitLabel=""
-            onInput={async next => {
-              const base = editing?.baseMtime ?? (await statMtime($, file))
-              await patch($, id, () => ({ draft: { text: next, baseMtime: base } }))
-            }}
+            onInput={next => setTyped($, id, { raw: { text: next, baseMtime: typedIn(id).raw?.baseMtime ?? shownMtime } })}
             onSubmit={async next => {
-              const base = editing?.baseMtime ?? (await statMtime($, file))
-              await patch($, id, () => ({ draft: { text: next, baseMtime: base } }))
+              await setTyped($, id, { raw: { text: next, baseMtime: typedIn(id).raw?.baseMtime ?? shownMtime } })
               await saveDraft($, id)
             }}
           />
@@ -530,24 +553,29 @@ export const register: Register = on => {
       >
         <Text dimColor>On “{asking.quote}”</Text>
         <Input
-          key="comment-text"
+          key={commentKey(asking.at)}
           rows={3}
-          value={asking.text}
+          value={typedIn(id).comment ?? ''}
           placeholder="Your comment. Enter adds it, Shift+Enter starts a new line"
           submitLabel=""
-          onInput={next =>
-            patch($, id, one => ({ pending: one.pending === null ? null : { ...one.pending, text: next } }))
-          }
+          onInput={next => setTyped($, id, { comment: next })}
           onSubmit={note => saveComment($, id, note)}
         />
         <Box flexDirection="row" gap={1} justifyContent="flex-end">
-          <Button key="cancel-comment" dimColor onPress={() => patch($, id, () => ({ pending: null }))}>
+          <Button
+            key="cancel-comment"
+            dimColor
+            onPress={async () => {
+              await setTyped($, id, { comment: undefined })
+              await patch($, id, () => ({ pending: null }))
+            }}
+          >
             Cancel
           </Button>
           <Button
             key="add-comment"
             variant="primary"
-            onPress={async () => saveComment($, id, (await getView($, id)).pending?.text ?? '')}
+            onPress={() => saveComment($, id, typedIn(id).comment ?? '')}
           >
             Add
           </Button>
@@ -560,7 +588,7 @@ export const register: Register = on => {
         {pathRow}
         {toolbar}
         {status}
-        {editing !== null && editing.text !== text && (
+        {editing !== undefined && editing.text !== text && (
           <Text color="warning">Unsaved raw edits: switch to Raw to save or revert them.</Text>
         )}
         {placeAfter < 0 && commentBox}
@@ -615,22 +643,26 @@ export const register: Register = on => {
               <Input
                 key={`block${item.start}`}
                 rows={Math.max(2, edit.original.split('\n').length + 1)}
-                value={edit.text}
+                value={typedIn(id).block ?? edit.original}
                 submitLabel=""
-                onInput={next => patch($, id, one => ({ block: one.block ? { ...one.block, text: next } : null }))}
-                onSubmit={async next => saveBlock($, id, { ...edit, text: next })}
+                onInput={next => setTyped($, id, { block: next })}
+                onSubmit={next => saveBlock($, id, edit, next)}
               />
               <Box flexDirection="row" gap={1} justifyContent="flex-end">
-                <Button key={`cancel${item.start}`} dimColor onPress={() => patch($, id, () => ({ block: null }))}>
+                <Button
+                  key={`cancel${item.start}`}
+                  dimColor
+                  onPress={async () => {
+                    await setTyped($, id, { block: undefined })
+                    await patch($, id, () => ({ block: null }))
+                  }}
+                >
                   Cancel
                 </Button>
                 <Button
                   key={`save${item.start}`}
                   variant="primary"
-                  onPress={async () => {
-                    const latest = (await getView($, id)).block
-                    if (latest) await saveBlock($, id, latest)
-                  }}
+                  onPress={() => saveBlock($, id, edit, typedIn(id).block ?? edit.original)}
                 >
                   Save
                 </Button>
@@ -691,11 +723,12 @@ export const register: Register = on => {
                   plain
                   dimColor
                   onPress={async () => {
+                    await setTyped($, id, { comment: undefined, block: undefined })
                     await patch($, id, () => ({
                       pending: null,
-                      block: { start: item.start, end: item.end, original: source, text: source },
+                      block: { start: item.start, end: item.end, original: source },
                     }))
-                    await focusOnce($, id, `block${item.start}`)
+                    focusSoon($, id, `block${item.start}`)
                   }}
                 >
                   ✎

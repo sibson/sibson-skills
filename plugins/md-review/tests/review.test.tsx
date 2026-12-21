@@ -339,7 +339,7 @@ test('the pane comments on a highlight and writes the marker under its paragraph
   expect((await ui.find({ type: 'Text', text: /say which scheme/ }))?.text).toContain('say which scheme')
 
   await ui.press({ key: 'note-2' })
-  await ui.input({ key: 'comment-text', text: 'expand the intro' })
+  await ui.input({ key: 'comment-text4', text: 'expand the intro' })
   expect(disk[PATH]?.split('\n')[4]).toBe('<!-- review: “wraps onto a second” expand the intro -->')
 
   await ui.press({ key: 'resolve9' })
@@ -354,10 +354,60 @@ test('the comment box adds from the button beside Cancel', async ($, on) => {
   await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
   const ui = await openTab($, PATH)
   await ui.press({ key: 'note-2' })
-  await ui.input({ key: 'comment-text', text: 'two\nlines', kind: 'change' })
+  await ui.input({ key: 'comment-text4', text: 'two\nlines', kind: 'change' })
   expect(disk[PATH]).toBe(DOC)
   await ui.press({ key: 'add-comment' })
   expect(disk[PATH]?.split('\n')[4]).toBe('<!-- review: “wraps onto a second” two lines -->')
+  await ui.unmount()
+})
+
+test('typing never draws a new value into a field, and a later redraw keeps the text', async ($, on) => {
+  fakeDisk(on, { [PATH]: DOC })
+  on('ui.selection', () => ({ value: { text: '' } }))
+
+  await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
+  const ui = await openTab($, PATH)
+  const drawn = async (key: string) => (await ui.find({ type: 'Input', key }))?.props.value
+
+  await ui.press({ key: 'note-2' })
+  await ui.input({ key: 'comment-text4', text: 'half a th', kind: 'change' })
+  expect(await drawn('comment-text4')).toBe('')
+  await ui.redraw()
+  expect(await drawn('comment-text4')).toBe('half a th')
+
+  await ui.press({ key: 'edit-2' })
+  const source = await drawn('block2')
+  await ui.input({ key: 'block2', text: 'Shorter', kind: 'change' })
+  expect(await drawn('block2')).toBe(source)
+  await ui.redraw()
+  expect(await drawn('block2')).toBe('Shorter')
+
+  await ui.press({ key: 'raw' })
+  await ui.input({ key: 'raw-text', text: '# New', kind: 'change' })
+  expect(await drawn('raw-text')).toBe(DOC)
+  await ui.redraw()
+  expect(await drawn('raw-text')).toBe('# New')
+  await ui.unmount()
+})
+
+test('a comment opened elsewhere and a reverted draft start from a fresh field', async ($, on) => {
+  const { disk } = fakeDisk(on, { [PATH]: DOC })
+  on('ui.selection', () => ({ value: { text: '' } }))
+
+  await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
+  const ui = await openTab($, PATH)
+  await ui.press({ key: 'note-2' })
+  await ui.input({ key: 'comment-text4', text: 'about the intro', kind: 'change' })
+  await ui.press({ key: 'note-0' })
+  expect(await ui.find({ type: 'Input', key: 'comment-text4' })).toBeUndefined()
+  expect((await ui.find({ type: 'Input', key: 'comment-text1' }))?.props.value).toBe('')
+
+  await ui.press({ key: 'raw' })
+  await ui.input({ key: 'raw-text', text: '# New', kind: 'change' })
+  await ui.press({ key: 'revert' })
+  expect(await ui.find({ type: 'Input', key: 'raw-text' })).toBeUndefined()
+  expect((await ui.find({ type: 'Input', key: 'raw-text1' }))?.props.value).toBe(DOC)
+  expect(disk[PATH]).toBe(DOC)
   await ui.unmount()
 })
 
@@ -369,7 +419,7 @@ test('a block comment with no highlight in it quotes the block and lands after i
   const ui = await openTab($, PATH)
   await ui.press({ key: 'note-2' })
   expect(disk[PATH]).toBe(DOC)
-  await ui.input({ key: 'comment-text', text: 'tighten' })
+  await ui.input({ key: 'comment-text4', text: 'tighten' })
   expect(disk[PATH]?.split('\n')[4]).toContain(
     '“Intro text with a **bold** word that wraps onto a second line.” tighten',
   )
