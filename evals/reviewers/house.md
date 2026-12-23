@@ -2,20 +2,11 @@
 
 Ask each question of the diff. Report findings as `file:line — problem`, with no fix proposed.
 
-- Can a reader tell why each cast, assert, overload, override, path tweak or new constant is there? Code added only to quiet the type checker obscures behaviour. Example: a test asserts values are not None although the lines above already check that.
-
-- Does each name and condition say what it means at the call site? The reader should not have to decode it. Example: `if box is not None` where the question being asked is whether anything changed, or a timeout constant naming neither unit nor server.
-
-- Could the stdlib, a dependency or existing repo code do this, or could it be plainly simpler? Hand-rolled machinery is more to read and maintain. Example: a custom leading-integer parser where argparse might have a native way.
-
-- Can the intended reader follow each sentence and message on first reading? Awkward, passive, verbose or jargon-heavy wording loses them. Example: "allows each pixel that far from the image" in a usage guide.
-
-- Does each new function, helper or hoisted wrapper earn its place? Extra call chains cost the reader. Example: a loose function computing a scale factor that belongs inline or on the class using it.
-
-- Is each added fact in the file whose job it is, and needed at all? Misplaced or repeated text goes unmaintained. Example: release process or PR-filing rules added to the agent instructions file.
-
-- Which failure, cancel, ordering or invalid-input path is unhandled, and is the logic handled and tested by the component that owns it? Example: a pending deferred dropped on disconnect without its errback firing.
-
-- Is anything here redundant, left over or unrelated to the change? It pollutes the diff. Example: a guard for a case that already raises elsewhere, or reformatting of an untouched signature.
-
-- Is every stated behaviour or assumed bound true? Check it against the code. Example: docs saying each new connection starts the pointer at (0, 0), when the server may hold it elsewhere.
+- Can a first-time reader follow each sentence, message and doc passage on one pass? Vague, wordy, awkward or jargon-heavy text loses them, as does opening with the advanced case. Example: an explanation introduced an unfamiliar phrase where a general description would have been understood.
+- Is anything hand-rolled, recomputed or routed the long way round? A library, framework or existing mechanism may already do it more simply. Example: custom discovery logic was written for something the platform likely exposes already.
+- Does each name, condition and layout say what it means and match its neighbours? Readers infer behaviour from them. Example: two attributes playing parallel roles were named in unrelated styles.
+- Are failure, ordering and alternate-mode paths handled, and does the logic live in the layer that owns it? Patching from outside leaves gaps. Example: a pending operation was never told that the thing it waited on had failed.
+- Does each passage belong in this file, for this audience, and only once? Misplaced or repeated material buries what matters. Example: an introductory page carried fine detail better suited to reference documentation.
+- Is every changed line needed for the stated purpose? Leftovers, pointless guards, stray reformatting and unrequested changes pollute the diff. Example: a check remained for a case that no caller could produce.
+- Does each new function, helper or wrapper earn its place? Indirection costs the reader when a direct call or an existing object would serve. Example: a tiny standalone function only forwarded to a single library call.
+- Has every claim about behaviour, defaults or necessity been confirmed against the code? Plausible statements are often wrong or stale. Example: documentation promised a starting state that the program never actually sets.

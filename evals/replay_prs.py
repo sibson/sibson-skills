@@ -8,7 +8,6 @@ import sys
 from collect_prs import store
 from harness import HERE, VERDICTS, add_arguments, ask, git, grade, list_of, output_dir, run_all
 
-GIT = ('Bash(git diff *)', 'Bash(git log *)', 'Bash(git show *)', 'Bash(git status *)')
 FORMAT = ('This is a review only: change no file. End your reply with every finding in one numbered list, one line '
           'each, in the form `file:line — problem`, and number nothing else. With no findings, end with '
           '`No findings.`\n\n')
@@ -75,8 +74,8 @@ def main():
         prompt = variant.get('prompt') or (
             'Review this diff. It is staged in this checkout, where the rest of the code is there to read.\n\n'
             '<diff>\n' + git(pr['tree'], 'diff', '--cached') + '</diff>')
-        reply = ask(options, prompt, pr['tree'], '--tools', 'Read,Grep,Glob,Bash', '--allowedTools', *GIT,
-                    '--append-system-prompt', FORMAT + variant['text'])
+        reply = ask(options, prompt, pr['tree'], '--tools', 'Read,Grep,Glob',
+'--append-system-prompt', FORMAT + variant['text'])
         record = {'report': reply['result'], 'cost': reply.get('total_cost_usd'),
                   'findings': len(re.findall(r'^\s*\d+\.\s', reply['result'], re.M))}
         if 'threads' not in pr:
