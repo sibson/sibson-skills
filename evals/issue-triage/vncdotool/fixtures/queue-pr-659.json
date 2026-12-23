@@ -1,0 +1,79 @@
+{
+  "_comment": "Eval fixture: the output of triage_queue.py frozen as of 2026-12-15T03:00:00Z, holding PR #659 alone. Treat it as the authoritative queue in place of running the script or the live API.",
+  "as_of": "2026-12-15T03:00:00Z",
+  "repo": "sibson/vncdotool",
+  "maintainer": "sibson",
+  "session_name": "vncdotool - Triage",
+  "batch": [],
+  "prs_waiting": [
+    {
+      "number": 659,
+      "title": "Reject a non-numeric -s port or display as a usage error",
+      "author": "qixuancao",
+      "first_timer": true,
+      "opened": "2026-12-14",
+      "body": "`vncdo -s 127.0.0.1:x` and `127.0.0.1:x:y` died in `int()` with a traceback and exit 1. `parse_server` now raises `ValueError` naming the address, and the CLI turns that into a usage error.\n\n`vnclog` shares the parser, so a bad address there was the same traceback; it exits 2 too. The library still raises `ValueError`; only the message changed, from the `int()` literal to the address that was typed.\n\nFixes #640\n",
+      "closes": [
+        {
+          "number": 640,
+          "title": "vncdo -s with a non-numeric port or display ends in a traceback, exit 1",
+          "opened": "2026-12-14",
+          "author": "sibson",
+          "labels": [
+            "bug",
+            "has-repro"
+          ],
+          "body": "\ud83e\udd16 Claude Code:\n\nA server address whose port or display is not a number ends in a traceback and exit 1, where every other bad command line exits 2 with a message.\n\n```\n> vncdo -s 127.0.0.1:x pause 0; echo $?\n...\nValueError: invalid literal for int() with base 10: 'x'\n1\n> vncdo -s 127.0.0.1:x:y pause 0; echo $?\n...\n  File \".../vncdotool/command.py\", line 838, in parse_server\n    port = int(split[2])\nValueError: invalid literal for int() with base 10: 'y'\n1\n```\n\nExpected: `parse_server` rejects it as a usage error, exit 2, naming the address.\n\nFound while documenting `-s` in `docs/vncdo.md` (#632).\n",
+          "comments": []
+        }
+      ],
+      "no_linked_issue": false,
+      "cited_issues": [
+        640
+      ],
+      "on_maintainer_issue": [
+        640
+      ],
+      "on_maintainer_only_issue": [
+        640
+      ],
+      "hours_after_issue": 2.5,
+      "drive_by": true,
+      "unaccepted_feature": [],
+      "author_activity": {
+        "days": 7,
+        "prs": 3,
+        "repos": 1
+      },
+      "pushed": "2026-12-14",
+      "mergeable": "UNKNOWN",
+      "checks": "ACTION_REQUIRED",
+      "failing": [],
+      "failed_tests": [],
+      "awaiting_approval": [
+        "Decode call counts",
+        "OS-hosted VNC servers",
+        "VNCDotool CI"
+      ],
+      "files": [
+        "changes.d/640.txt +1/-0",
+        "docs/vncdo.md +3/-2",
+        "tests/unit/test_command.py +22/-0",
+        "vncdotool/command.py +30/-15"
+      ],
+      "touches_tests": true,
+      "diff": "diff --git a/changes.d/640.txt b/changes.d/640.txt\nnew file mode 100644\nindex 00000000..bab09205\n--- /dev/null\n+++ b/changes.d/640.txt\n@@ -0,0 +1 @@\n+A `-s` address whose port or display is not a number is a usage error, exit 2, naming the address, instead of a traceback (@qixuancao, #640)\ndiff --git a/docs/vncdo.md b/docs/vncdo.md\nindex 9e0f01b8..3f3bd293 100644\n--- a/docs/vncdo.md\n+++ b/docs/vncdo.md\n@@ -45,8 +45,9 @@ with a query:\n > SSL_CERT_FILE=/etc/ssl/my-ca.pem vncdo -s wss://vnc.example.com/websockify capture screen.png\n ```\n \n-A server that refuses the connection, cannot be reached, or whose name does\n-not resolve exits 10.\n+A port or display that is not a number exits 2, and the message names the\n+address. A server that refuses the connection, cannot be reached, or whose\n+name does not resolve exits 10.\n \n ### `-p`, `--password`\n \ndiff --git a/tests/unit/test_command.py b/tests/unit/test_command.py\nindex 0b567ab7..7139e2ff 100644\n--- a/tests/unit/test_command.py\n+++ b/tests/unit/test_command.py\n@@ -525,6 +525,16 @@ def test_invalid(self) -> None:\n         with self.assertRaises(ValueError):\n             command.parse_server(\":::\")\n \n+    def test_a_non_numeric_display_names_the_address(self) -> None:\n+        with self.assertRaises(ValueError) as raised:\n+            command.parse_server(\"127.0.0.1:x\")\n+        assert \"127.0.0.1:x\" in str(raised.exception)\n+\n+    def test_a_non_numeric_port_names_the_address(self) -> None:\n+        with self.assertRaises(ValueError) as raised:\n+            command.parse_server(\"127.0.0.1::y\")\n+        assert \"127.0.0.1::y\" in str(raised.exception)\n+\n     def test_just_port(self) -> None:\n         family, host, port = command.parse_server('::1111')\n         assert family == socket.AF_INET\n@@ -1414,6 +1424,14 @@ def test_unknown_option_is_a_usage_error(self) -> None:\n     def test_a_non_numeric_delay_is_a_usage_error(self) -> None:\n         assert '--delay' in self.usage_error(['--delay', 'soon', 'key', 'a'])\n \n+    def test_a_non_numeric_display_is_a_usage_error(self) -> None:\n+        message = self.usage_error(['-s', '127.0.0.1:x', 'pause', '0'])\n+        assert '127.0.0.1:x' in message\n+\n+    def test_a_non_numeric_port_is_a_usage_error(self) -> None:\n+        message = self.usage_error(['-s', '127.0.0.1:x:y', 'pause', '0'])\n+        assert '127.0.0.1:x:y' in message\n+\n     def test_an_unknown_pixel_format_is_a_usage_error(self) -> None:\n         assert 'rgb999' in self.usage_error(['--pixel-format', 'rgb999', 'key', 'a'])\n \n@@ -1507,6 +1525,10 @@ def test_capture_raw_unsafe_alone_is_a_usage_error(self) -> None:\n     def test_a_non_numeric_listen_port_is_a_usage_error(self) -> None:\n         assert '--listen' in self.usage_error(['--listen', 'soon', 'out.vdo'])\n \n+    def test_a_non_numeric_server_display_is_a_usage_error(self) -> None:\n+        message = self.usage_error(['-s', '127.0.0.1:x', 'out.vdo'])\n+        assert '127.0.0.1:x' in message\n+\n \n class TestVncdoReplayArgumentParsing(CLIParsingTestCase):\n     \"\"\"`vncdo-replay` reads options on either side of the archive, but the\ndiff --git a/vncdotool/command.py b/vncdotool/command.py\nindex c8fc2adc..c12da24f 100644\n--- a/vncdotool/command.py\n+++ b/vncdotool/command.py\n@@ -807,15 +807,21 @@ def connect_failure_message(server: str, error: BaseException) -> str:\n \n def parse_server(server: str) -> tuple[websocket.AddressFamily, str, int]:\n     if websocket.is_websocket_url(server):\n-        url, port = websocket.parse_url(server)\n+        try:\n+            url, port = websocket.parse_url(server)\n+        except ValueError:\n+            raise ValueError(f\"{server} is not a server address\") from None\n         return websocket.WEBSOCKET, url, port\n \n     if server.startswith(\"[\"):\n-        host, sep, server = server[1:].partition(\"]\")\n+        host, sep, rest = server[1:].partition(\"]\")\n         if not sep:\n-            raise ValueError(server)\n-        ipaddress.IPv6Address(host)\n-        split = server.split(\":\")\n+            raise ValueError(f\"{server} is not a server address\")\n+        try:\n+            ipaddress.IPv6Address(host)\n+        except ipaddress.AddressValueError:\n+            raise ValueError(f\"{server} is not a server address\") from None\n+        split = rest.split(\":\")\n         address_family = socket.AF_INET6\n     else:\n         split = server.split(\":\")\n@@ -834,14 +840,17 @@ def parse_server(server: str) -> tuple[websocket.AddressFamily, str, int]:\n             else:\n                 address_family = socket.AF_INET\n \n-    if len(split) == 3:  # ::port\n-        port = int(split[2])\n-    elif len(split) == 2:  # :display\n-        port = int(split[1]) + 5900\n-    elif len(split) == 1:  # default\n-        port = 5900\n-    else:\n-        raise ValueError(server)\n+    if len(split) > 3:\n+        raise ValueError(f\"{server} is not a server address\")\n+    try:\n+        if len(split) == 3:  # ::port\n+            port = int(split[2])\n+        elif len(split) == 2:  # :display\n+            port = int(split[1]) + DISPLAY_BASE_PORT\n+        else:  # default\n+            port = DISPLAY_BASE_PORT\n+    except ValueError:\n+        raise ValueError(f\"{server} is not a server address: port or display is not a number\") from None\n \n     return address_family, host, port\n \n@@ -908,7 +917,10 @@ def vnclog() -> None:\n \n     setup_logging(options)\n \n-    options.address_family, options.host, options.port = parse_server(options.server)\n+    try:\n+        options.address_family, options.host, options.port = parse_server(options.server)\n+    except ValueError as exc:\n+        parser.error(str(exc))\n \n     output = \"\"\n     # The error names only --one-shot; --capture-raw implies it.\n@@ -1151,7 +1163,10 @@ def vncdo(argv: list[str] | None = None) -> None:\n         parser.error(\"no command provided\")\n \n     setup_logging(options)\n-    options.address_family, options.host, options.port = parse_server(options.server)\n+    try:\n+        options.address_family, options.host, options.port = parse_server(options.server)\n+    except ValueError as exc:\n+        parser.error(str(exc))\n \n     if options.timeout < 0:\n         parser.error(f\"--timeout takes 0 (wait forever) or more seconds, not {options.timeout:g}\")",
+      "diff_truncated": false,
+      "shares_files_with": [
+        658,
+        660,
+        661
+      ]
+    }
+  ],
+  "overdue": [],
+  "missing_labels": [],
+  "pr_limit": {
+    "enabled": null
+  }
+}

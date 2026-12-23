@@ -1,0 +1,29 @@
+query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      number title isDraft state body mergeable headRefOid baseRefName authorAssociation createdAt
+      author { __typename login }
+      closingIssuesReferences(first: 5) {
+        nodes {
+          number title body createdAt
+          author { login }
+          userContentEdits(first: 50) { nodes { editedAt diff } }
+          timelineItems(first: 100, itemTypes: [LABELED_EVENT, UNLABELED_EVENT]) {
+            nodes {
+              __typename
+              ... on LabeledEvent { createdAt label { name } }
+              ... on UnlabeledEvent { createdAt label { name } }
+            }
+          }
+          comments(first: 100) { nodes { author { login } createdAt body } }
+        }
+      }
+      commits(last: 100) { nodes { commit { oid committedDate } } }
+      comments(first: 100) { nodes { author { login } createdAt } }
+      reviews(first: 100) { nodes { author { login } submittedAt } }
+      timelineItems(first: 100, itemTypes: [HEAD_REF_FORCE_PUSHED_EVENT]) {
+        nodes { ... on HeadRefForcePushedEvent { createdAt beforeCommit { oid } } }
+      }
+    }
+  }
+}

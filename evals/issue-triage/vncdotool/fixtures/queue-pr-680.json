@@ -1,0 +1,59 @@
+{
+  "_comment": "Eval fixture: the output of triage_queue.py frozen as of 2026-12-20T00:00:00Z, holding PR #680 alone. Treat it as the authoritative queue in place of running the script or the live API.",
+  "as_of": "2026-12-20T00:00:00Z",
+  "repo": "sibson/vncdotool",
+  "maintainer": "sibson",
+  "session_name": "vncdotool - Triage",
+  "batch": [],
+  "prs_waiting": [
+    {
+      "number": 680,
+      "title": "fix(cli): report invalid -s server addresses as usage errors instead of tracebacks (#640)",
+      "author": "ashishdhillon",
+      "first_timer": false,
+      "opened": "2026-12-16",
+      "body": "Automated fix from branch `fix/640-parse-server-usage-error`.",
+      "closes": [],
+      "no_linked_issue": true,
+      "cited_issues": [
+        640
+      ],
+      "on_maintainer_issue": [],
+      "on_maintainer_only_issue": [],
+      "hours_after_issue": null,
+      "drive_by": false,
+      "unaccepted_feature": [],
+      "author_activity": {
+        "days": 7,
+        "prs": 300,
+        "repos": 177
+      },
+      "pushed": "2026-12-14",
+      "mergeable": "UNKNOWN",
+      "checks": "NONE",
+      "failing": [],
+      "failed_tests": [],
+      "awaiting_approval": [],
+      "files": [
+        "vncdotool/command.py +8/-2"
+      ],
+      "touches_tests": false,
+      "diff": "diff --git a/vncdotool/command.py b/vncdotool/command.py\nindex e23554ba..4edfb219 100644\n--- a/vncdotool/command.py\n+++ b/vncdotool/command.py\n@@ -908,7 +908,10 @@ def vnclog() -> None:\n \n     setup_logging(options)\n \n-    options.address_family, options.host, options.port = parse_server(options.server)\n+    try:\n+        options.address_family, options.host, options.port = parse_server(options.server)\n+    except ValueError:\n+        parser.error(f\"invalid server address: {options.server!r}\")\n \n     output = \"\"\n     # The error names only --one-shot; --capture-raw implies it.\n@@ -1151,7 +1154,10 @@ def vncdo(argv: list[str] | None = None) -> None:\n         parser.error(\"no command provided\")\n \n     setup_logging(options)\n-    options.address_family, options.host, options.port = parse_server(options.server)\n+    try:\n+        options.address_family, options.host, options.port = parse_server(options.server)\n+    except ValueError:\n+        parser.error(f\"invalid server address: {options.server!r}\")\n \n     if options.timeout < 0:\n         parser.error(f\"--timeout takes 0 (wait forever) or more seconds, not {options.timeout:g}\")",
+      "diff_truncated": false,
+      "shares_files_with": [
+        659,
+        660,
+        678,
+        679,
+        681,
+        682,
+        684
+      ]
+    }
+  ],
+  "overdue": [],
+  "missing_labels": [],
+  "pr_limit": {
+    "enabled": null
+  }
+}

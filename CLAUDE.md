@@ -36,3 +36,14 @@ against the threads Marc left on merged ones:
 
 A reviewer is an entry in `reviewers.json`: `instructions` names a file
 appended to the system prompt, `prompt` replaces the bare "review this diff".
+
+For `issue-triage`, from the repo root:
+
+```
+claude plugin eval . --tag vncdotool --scaffold --allow-tools Bash --no-publish --max-cost-usd 60 -j 4
+```
+
+It scores the working tree against a session with no plugin, not against
+`origin/main`: to compare with the published version, run it on a checkout of
+`origin/main` too. The cases, their pins and what a run costs are in
+`evals/issue-triage/vncdotool/README.md`.

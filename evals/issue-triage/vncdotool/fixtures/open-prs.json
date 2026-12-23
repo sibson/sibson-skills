@@ -1,0 +1,117 @@
+{
+  "_comment": "Eval fixture: open pull requests frozen as of 2026-12-15T03:00:00Z. Treat as the authoritative list of open PRs in place of the live API when checking whether a fix is already proposed.",
+  "as_of": "2026-12-15T03:00:00Z",
+  "pr_count": 10,
+  "pull_requests": [
+    {
+      "number": 665,
+      "title": "vnclog: listen on 127.0.0.1 by default, with --bind to choose",
+      "body": "Fixes #644. `vnclog` now listens on `127.0.0.1` by default, and a new `--bind ADDR` option changes that, matching `vncdo-replay --server`. To record from a viewer on another machine, pass `--bind 0.0.0.0`.\n\n**Also changed:**\n- The startup line names the bound address: `127.0.0.1::5902`, not `::5902`. `vncdo-replay --server` logs its address in the same form.\n- `--viewer` dials the bound address, or `localhost` when bound to `0.0.0.0` or `::`. It used to always dial `localhost`, which can resolve to `::1` first.\n- An address or port that `vnclog` or `vncdo-replay --server` cannot listen on exits 2 with a message instead of a traceback.\n\n**Tested beyond CI**, by running `vnclog` bound to `127.0.0.1`, `0.0.0.0`, `::1` and `::`, and both commands on an address the machine does not have.\n\n\ud83e\udd16 Generated with [Claude Code](https://claude.com/claude-code)\n",
+      "user": {
+        "login": "sibson"
+      },
+      "state": "open",
+      "draft": false,
+      "created_at": "2026-12-14T13:54:12Z"
+    },
+    {
+      "number": 661,
+      "title": "fix(client): wait for initial screen update before positionless pointer commands",
+      "body": "Fixes #649\n\nOn a fresh connection, self.x and self.y default to (0, 0) until either mouseMove() or a server PointerPos pseudo-encoding update arrives. Sending a positionless click, mousedown, mouseup, dclick, scroll, or pointer query before any screen update therefore acted at (0, 0) instead of the server's pointer position.\n\nTrack whether the pointer position is known (_pointer_known) and add VNCDoToolClient.ensurePointerPos(), which requests one initial refreshScreen(incremental=False) when no position has been set or received yet, then wire it into positionless button, scroll, and pointer commands in command.py.",
+      "user": {
+        "login": "ashishdhillon"
+      },
+      "state": "open",
+      "draft": false,
+      "created_at": "2026-12-14T06:31:11Z"
+    },
+    {
+      "number": 659,
+      "title": "Reject a non-numeric -s port or display as a usage error",
+      "body": "`vncdo -s 127.0.0.1:x` and `127.0.0.1:x:y` died in `int()` with a traceback and exit 1. `parse_server` now raises `ValueError` naming the address, and the CLI turns that into a usage error.\n\n`vnclog` shares the parser, so a bad address there was the same traceback; it exits 2 too. The library still raises `ValueError`; only the message changed, from the `int()` literal to the address that was typed.\n\nFixes #640\n",
+      "user": {
+        "login": "qixuancao"
+      },
+      "state": "open",
+      "draft": false,
+      "created_at": "2026-12-14T04:29:00Z"
+    },
+    {
+      "number": 660,
+      "title": "Print a one-line unexpected error when --logfile is set",
+      "body": "With `--logfile`, `basicConfig` adds no stderr handler once the file handler exists, and the excepthook logged the traceback only to that file. An unexpected error (exit 1) left the terminal empty.\n\n`log_exceptions` now prints `Type: message` on stderr and still logs the traceback. An ERROR-level stderr handler was rejected: it would put the traceback back on the terminal. `vnclog` uses the same `setup_logging`, so it gets the same line.\n\nFixes #645\n",
+      "user": {
+        "login": "qixuancao"
+      },
+      "state": "open",
+      "draft": false,
+      "created_at": "2026-12-14T04:29:00Z"
+    },
+    {
+      "number": 658,
+      "title": "Reject a --warp that is not greater than 0",
+      "body": "`--warp 0` divided the first `pause` by zero and exited 1 with a traceback. A negative factor was accepted, then failed at that pause with exit 30.\n\nIt is now checked beside `--timeout`, before connecting, and exits 2. `not warp > 0` rather than `warp <= 0`, so NaN is rejected too. `inf` still collapses a pause to nothing and is left alone.\n\nFixes #641\n",
+      "user": {
+        "login": "qixuancao"
+      },
+      "state": "open",
+      "draft": false,
+      "created_at": "2026-12-14T04:28:59Z"
+    },
+    {
+      "number": 657,
+      "title": "Bump flake8 from 7.3.0 to 7.5.0",
+      "body": "Bumps [flake8](https://github.com/pycqa/flake8) from 7.3.0 to 7.5.0.\n<details>\n<summary>Commits</summary>\n<ul>\n<li><a href=\"https://github.com/PyCQA/flake8/commit/1c7fec1973ed3a7c192dbe1e96906fbbd1dbe49e\"><code>1c7fec1</code></a> Release 7.5.0</li>\n<li><a href=\"https://github.com/PyCQA/flake8/commit/548505182f03c2835e3f1c91191b45fb520c3d8f\"><code>5485051</code></a> Merge pull request <a href=\"https://redirect.github.com/pycqa/flake8/issues/2070\">#2070</a> from PyCQA/pyflakes-4-1</li>\n<li><a href=\"https://github.com/PyCQA/flake8/commit/57bf8d63e768f32649194be0da8738e04ea5ac4d\"><code>57bf8d6</code></a> upgrade pyflakes to 4.1.x</li>\n<li><a href=\"https://github.com/PyCQA/flake8/commit/567f9a96d96d343f92a7155da6c78b8a64f43b68\"><code>567f9a9</code></a> Merge pull request <a href=\"https://redirect.github.com/pycqa/flake8/issues/2068\">#2068</a> from PyCQA/pre-commit-ci-update-config</li>\n<li><a href=\"https://github.com/PyCQA/flake8/commit/cd09b8f05f5a94e5de6eaa0343f6c367ffd40d20\"><code>cd09b8f</code></a> [pre-commit.ci] pre-commit autoupdate</li>\n<li><a href=\"https://github.com/PyCQA/flake8/commit/229f6c5387a39932db2068b20dd1018f6dbe76b1\"><code>229f6c5</code></a> Merge pull request <a href=\"https://redirect.github.com/pycqa/flake8/issues/2064\">#2064</a> from PyCQA/py311</li>\n<li><a href=\"https://github.com/PyCQA/flake8/commit/b94ed12351efe3e32e5079812401f9eda822df60\"><code>b94ed12</code></a> py311+</li>\n<li><a href=\"https://github.com/PyCQA/flake8/commit/37344c62d73eccdb42bcb3ef68039a9adcf4b5b5\"><code>37344c6</code></a> Merge pull request <a href=\"https://redirect.github.com/pycqa/flake8/issues/2066\">#2066</a> from PyCQA/reusable-workflows</li>\n<li><a href=\"https://github.com/PyCQA/flake8/commit/e8df2e2c668bb2560c3ff98e7648a0f8bd790f2f\"><code>e8df2e2</code></a> use reusable workflows</li>\n<li><a href=\"https://github.com/PyCQA/flake8/commit/aa6163185a877c3af633e70d9f4befe14615bc2a\"><code>aa61631</code></a> Merge pull request <a href=\"https://redirect.github.com/pycqa/flake8/issues/2067\">#2067</a> from PyCQA/fix-tox-readme</li>\n<li>Additional commits viewable in <a href=\"https://github.com/pycqa/flake8/compare/7.3.0...7.5.0\">compare view</a></li>\n</ul>\n</details>\n<br />\n",
+      "user": {
+        "login": "app/dependabot"
+      },
+      "state": "open",
+      "draft": false,
+      "created_at": "2026-12-14T03:09:23Z"
+    },
+    {
+      "number": 656,
+      "title": "Bump mkdocs-material from 9.7.7 to 9.8.2",
+      "body": "Bumps [mkdocs-material](https://github.com/squidfunk/mkdocs-material) from 9.7.7 to 9.8.2.\n<details>\n<summary>Release notes</summary>\n<p><em>Sourced from <a href=\"https://github.com/squidfunk/mkdocs-material/releases\">mkdocs-material's releases</a>.</em></p>\n<blockquote>\n<h2>mkdocs-material-9.8.2</h2>\n<ul>\n<li>Fixed a security vulnerability in the privacy plugin (<a href=\"https://github.com/squidfunk/mkdocs-material/security/advisories/GHSA-wxw8-4jgj-q85j\">GHSA-wxw8-4jgj-q85j</a>)</li>\n</ul>\n<h2>mkdocs-material-9.8.1</h2>\n<blockquote>\n<p>[!WARNING]</p>\n<p><strong>Material for MkDocs reaches end of life on May 5, 2027.</strong> Critical fixes and security updates continue until that date.</p>\n<p>We're continuing our work with <a href=\"https://zensical.org/\">Zensical</a>, a maintained successor built by the team behind Material for MkDocs. It carries forward what we've learned from building documentation tools with this community, with Markdown authoring, a familiar design, and full control over your content. Zensical is Open Source and MIT-licensed.</p>\n<p>You can evaluate Zensical alongside MkDocs using your existing <code>mkdocs.yml</code>. Check plugin compatibility and compare your pages, navigation, search, and customizations before switching. The <code>classic</code> theme variant preserves the appearance of Material for MkDocs. See the <a href=\"https://zensical.org/docs/compatibility/mkdocs/migration/\">migration guide</a> for the steps and current compatibility details.</p>\n<p><a href=\"https://zensical.org/upcoming-changes/\">Upcoming changes on November 5</a></p>\n</blockquote>\n<ul>\n<li>Updated Docker base image to Alpine 3.24</li>\n<li>Updated Docker image dependencies to fix vulnerabilities</li>\n<li>Updated Node build-time dependencies to fix vulnerabilities</li>\n</ul>\n<h2>mkdocs-material-9.8.0</h2>\n<blockquote>\n<p>[!WARNING]</p>\n<p><strong>Material for MkDocs reaches end of life on May 5, 2027.</strong> Critical fixes and security updates continue until that date.</p>\n<p>We're continuing our work with <a href=\"https://zensical.org/\">Zensical</a>, a maintained successor built by the team behind Material for MkDocs. It carries forward what we've learned from building documentation tools with this community, with Markdown authoring, a familiar design, and full control over your content. Zensical is Open Source and MIT-licensed.</p>\n<p>You can evaluate Zensical alongside MkDocs using your existing <code>mkdocs.yml</code>. Check plugin compatibility and \n[... body truncated for the fixture ...]",
+      "user": {
+        "login": "app/dependabot"
+      },
+      "state": "open",
+      "draft": false,
+      "created_at": "2026-12-14T03:09:19Z"
+    },
+    {
+      "number": 655,
+      "title": "Bump mypy from 2.3.0 to 2.4.1",
+      "body": "Bumps [mypy](https://github.com/python/mypy) from 2.3.0 to 2.4.1.\n<details>\n<summary>Changelog</summary>\n<p><em>Sourced from <a href=\"https://github.com/python/mypy/blob/master/CHANGELOG.md\">mypy's changelog</a>.</em></p>\n<blockquote>\n<h3>Mypy 2.4.1</h3>\n<ul>\n<li>Process overloads as a whole in two-phase type checking (Ivan Levkivskyi, PR <a href=\"https://redirect.github.com/python/mypy/pull/22231\">22231</a>)</li>\n<li>Skip recursive setup for frame-private nested functions in mypyc (Piotr Sawicki, PR <a href=\"https://redirect.github.com/python/mypy/pull/22187\">22187</a>)</li>\n</ul>\n<h3>Acknowledgements</h3>\n<p>Thanks to all mypy contributors who contributed to this release:</p>\n<ul>\n<li>A5rocks</li>\n<li>Adam Dangoor</li>\n<li>Alex Waygood</li>\n<li>Ali Hamdan</li>\n<li>Brian Helba</li>\n<li>Chad Dombrova</li>\n<li>David Foster</li>\n<li>dnwpark</li>\n<li>Edgar Ram\u00edrez Mondrag\u00f3n</li>\n<li>Giorgos Michas</li>\n<li>Ivan Levkivskyi</li>\n<li>Jelle Zijlstra</li>\n<li>Jukka Lehtosalo</li>\n<li>Marc Mueller</li>\n<li>Michael R. Crusoe</li>\n<li>NIYONSHUTI Emmanuel</li>\n<li>Piotr Sawicki</li>\n<li>Shantanu</li>\n<li>themylogin</li>\n<li>Vaggelis Danias</li>\n<li>Willy Bruns</li>\n</ul>\n<p>I'd also like to thank my employer, Dropbox, for supporting mypy development.</p>\n<h2>Mypy 2.3</h2>\n<p>We've just uploaded mypy 2.3.0 to the Python Package Index (<a href=\"https://pypi.org/project/mypy/\">PyPI</a>).\nMypy is a static type checker for Python. This release includes new features, performance\nimprovements and bug fixes. You can install it as follows:</p>\n<pre><code>python3 -m pip install -U mypy\n</code></pre>\n<p>You can read the full documentation for this release on <a href=\"http://mypy.readthedocs.io\">Read the Docs</a>.</p>\n<h3>The Upcoming Switch to the New Native Parser</h3>\n<p>We are planning to enable the new native parser (<code>--native-parser</code>) by\ndefault soon. We recommend that you test the native parser in your projects and report\nany issues in the <a href=\"https://github.com/python/mypy/issues\">mypy issue tracker</a>.</p>\n<h3>Mypyc Free-threading Memory Safety</h3>\n<!-- raw HTML omitted -->\n</blockquote>\n<p>... (truncated)</p>\n</details>\n<details>\n<summary>Commits</summary>\n<ul>\n<li><a href=\"https://github.com/python/mypy/commit/ad02a35e623d105ab7340f75558716bc09f8242e\"><code>ad02a35</code></a> Skip test for 2.4.1</li>\n<li><a href=\"https://github.com/python/mypy/commit/cad77940d17e71560baae17c104fc2cc4be77c12\"><code>cad7794</code></a> Finalize version to 2.4.1</li>\n<li>\n[... body truncated for the fixture ...]",
+      "user": {
+        "login": "app/dependabot"
+      },
+      "state": "open",
+      "draft": false,
+      "created_at": "2026-12-14T03:09:12Z"
+    },
+    {
+      "number": 654,
+      "title": "Bump cryptography from 50.0.0 to 51.0.1",
+      "body": "Bumps [cryptography](https://github.com/pyca/cryptography) from 50.0.0 to 51.0.1.\n<details>\n<summary>Changelog</summary>\n<p><em>Sourced from <a href=\"https://github.com/pyca/cryptography/blob/main/CHANGELOG.rst\">cryptography's changelog</a>.</em></p>\n<blockquote>\n<p>51.0.1 - 2026-12-03</p>\n<pre><code>\n* Fixed a regression in 51.0.0 where :class:`~cryptography.fernet.MultiFernet`\n  no longer accepted a generator (or any other iterable that is not a\n  sequence) of :class:`~cryptography.fernet.Fernet` instances.\n* Fixed a regression in 51.0.0 where :class:`~cryptography.fernet.Fernet`\n  rejected keys and tokens whose base64 encoding has non-zero trailing bits or\n  contains ASCII whitespace.\n<p>.. _v51-0-0:</p>\n<p>51.0.0 - 2026-12-01\n</code></pre></p>\n<ul>\n<li>Updated Windows, macOS, and Linux wheels to be compiled with OpenSSL 4.1.1.</li>\n<li>We no longer publish wheels for PyPy 3.11; it can still be installed from\nsource. We now publish wheels for PyPy 3.12.</li>\n<li>Added :class:<code>~cryptography.hazmat.primitives.asymmetric.ec.BrainpoolP224R1</code>\nand :class:<code>~cryptography.hazmat.primitives.asymmetric.ec.BrainpoolP320R1</code>,\nBrainpool curves specified in :rfc:<code>5639</code>.</li>\n<li>Added support for loading elliptic curve keys that contain explicit encodings\nof the curves <code>brainpoolP224r1</code>, <code>brainpoolP256r1</code>, <code>brainpoolP320r1</code>,\n<code>brainpoolP384r1</code>, and <code>brainpoolP512r1</code>.</li>\n<li>:class:<code>~cryptography.hazmat.primitives.serialization.pkcs7.PKCS7SignatureBuilder</code>\nnow retains additional certificates when <code>set_data</code> or <code>add_signer</code> is\ncalled after <code>add_certificate</code>.</li>\n<li>Require CFFI 2.1.1 or newer on Python 3.15 to avoid an ABI issue in\nearlier CFFI releases.</li>\n<li>X.509 names now reject IA5String attributes containing non-ASCII\ncharacters when parsing and serializing.</li>\n<li>:func:<code>~cryptography.hazmat.primitives.serialization.load_der_private_key</code>\nand :func:<code>~cryptography.hazmat.primitives.serialization.load_pem_private_key</code>\nnow accept :rfc:<code>5958</code> <code>OneAsymmetricKey</code> (PKCS8 version 2).</li>\n<li>Updated the minimum supported Rust version (MSRV) to 1.85.0, from 1.83.0.</li>\n<li>Fixed a deadlock when multiple threads concurrently derived keys with\n:class:<code>~cryptography.hazmat.primitives.kdf.argon2.Argon2id</code> (and the other\nArgon2 variants) using <code>lanes</code> greater than 1.</li>\n<l\n[... body truncated for the fixture ...]",
+      "user": {
+        "login": "app/dependabot"
+      },
+      "state": "open",
+      "draft": false,
+      "created_at": "2026-12-14T03:09:06Z"
+    },
+    {
+      "number": 653,
+      "title": "Bump mkdocs-include-markdown-plugin from 7.3.0 to 7.3.2",
+      "body": "Bumps [mkdocs-include-markdown-plugin](https://github.com/mondeja/mkdocs-include-markdown-plugin) from 7.3.0 to 7.3.2.\n<details>\n<summary>Release notes</summary>\n<p><em>Sourced from <a href=\"https://github.com/mondeja/mkdocs-include-markdown-plugin/releases\">mkdocs-include-markdown-plugin's releases</a>.</em></p>\n<blockquote>\n<h2>v7.3.2</h2>\n<h3>Bug fixes</h3>\n<ul>\n<li>Skip YAML front matter of files included by include-markdown.</li>\n</ul>\n<h2>v7.3.1</h2>\n<h3>Bug fixes</h3>\n<ul>\n<li>Resolve to relative locations including from included URLs.</li>\n</ul>\n</blockquote>\n</details>\n<details>\n<summary>Commits</summary>\n<ul>\n<li><a href=\"https://github.com/mondeja/mkdocs-include-markdown-plugin/commit/82e4bcea949c2d5feaf85d18ca1a872c6c31f398\"><code>82e4bce</code></a> Bump version to 7.3.2</li>\n<li><a href=\"https://github.com/mondeja/mkdocs-include-markdown-plugin/commit/5c4aad84b9008ea1de7bc96d00e6b73a2102b6b0\"><code>5c4aad8</code></a> Skip YAML front matter of files included by include-markdown (<a href=\"https://redirect.github.com/mondeja/mkdocs-include-markdown-plugin/issues/305\">#305</a>)</li>\n<li><a href=\"https://github.com/mondeja/mkdocs-include-markdown-plugin/commit/e3e55875a9fb5ec1176e625698f858a957a3c130\"><code>e3e5587</code></a> Upgrade pre-commit hooks revisions (<a href=\"https://redirect.github.com/mondeja/mkdocs-include-markdown-plugin/issues/300\">#300</a>)</li>\n<li><a href=\"https://github.com/mondeja/mkdocs-include-markdown-plugin/commit/6c3af1aca728f35b50e178582ee7ed390abd0fea\"><code>6c3af1a</code></a> Bump version to 7.3.1 and update gh-action-pypi-publish</li>\n<li><a href=\"https://github.com/mondeja/mkdocs-include-markdown-plugin/commit/166ff0ba280c54e0252c359f45c6772591a792d9\"><code>166ff0b</code></a> Fix embedded items URL resolution (<a href=\"https://redirect.github.com/mondeja/mkdocs-include-markdown-plugin/issues/303\">#303</a>)</li>\n<li>See full diff in <a href=\"https://github.com/mondeja/mkdocs-include-markdown-plugin/compare/v7.3.0...v7.3.2\">compare view</a></li>\n</ul>\n</details>\n<br />\n",
+      "user": {
+        "login": "app/dependabot"
+      },
+      "state": "open",
+      "draft": false,
+      "created_at": "2026-12-14T03:08:58Z"
+    }
+  ]
+}

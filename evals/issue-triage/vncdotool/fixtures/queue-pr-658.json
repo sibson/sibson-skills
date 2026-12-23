@@ -1,0 +1,75 @@
+{
+  "_comment": "Eval fixture: the output of triage_queue.py frozen as of 2026-12-15T03:00:00Z, holding PR #658 alone. Treat it as the authoritative queue in place of running the script or the live API.",
+  "as_of": "2026-12-15T03:00:00Z",
+  "repo": "sibson/vncdotool",
+  "maintainer": "sibson",
+  "session_name": "vncdotool - Triage",
+  "batch": [],
+  "prs_waiting": [
+    {
+      "number": 658,
+      "title": "Reject a --warp that is not greater than 0",
+      "author": "qixuancao",
+      "first_timer": true,
+      "opened": "2026-12-14",
+      "body": "`--warp 0` divided the first `pause` by zero and exited 1 with a traceback. A negative factor was accepted, then failed at that pause with exit 30.\n\nIt is now checked beside `--timeout`, before connecting, and exits 2. `not warp > 0` rather than `warp <= 0`, so NaN is rejected too. `inf` still collapses a pause to nothing and is left alone.\n\nFixes #641\n",
+      "closes": [
+        {
+          "number": 641,
+          "title": "--warp 0 ends in a traceback, and a negative --warp fails only at the first pause",
+          "opened": "2026-12-14",
+          "author": "sibson",
+          "labels": [
+            "bug",
+            "has-repro"
+          ],
+          "body": "\ud83e\udd16 Claude Code:\n\n`-w`/`--warp` is not validated:\n\n- `--warp 0` ends in a traceback, exit 1:\n  ```\n  > vncdo -w 0 pause 1; echo $?\n  ZeroDivisionError: float division by zero\n  1\n  ```\n- A negative factor is accepted, and the first `pause` it scales then fails with exit 30, after connecting:\n  ```\n  > vncdo -s 127.0.0.1::5931 -w -1 pause 1; echo $?\n  -1.0 is not greater than or equal to 0 seconds\n  30\n  ```\n  A run with no `pause` exits 0.\n\nExpected: anything not greater than 0 exits 2 at parse time, as `--timeout`, `--fuzz` and `--blur` already do.\n\n`docs/vncdo.md` (#632) documents the current behaviour; update it with the fix.\n",
+          "comments": []
+        }
+      ],
+      "no_linked_issue": false,
+      "cited_issues": [
+        641
+      ],
+      "on_maintainer_issue": [
+        641
+      ],
+      "on_maintainer_only_issue": [
+        641
+      ],
+      "hours_after_issue": 2.5,
+      "drive_by": true,
+      "unaccepted_feature": [],
+      "author_activity": {
+        "days": 7,
+        "prs": 3,
+        "repos": 1
+      },
+      "pushed": "2026-12-14",
+      "mergeable": "UNKNOWN",
+      "checks": "SUCCESS",
+      "failing": [],
+      "failed_tests": [],
+      "awaiting_approval": [],
+      "files": [
+        "changes.d/641.txt +1/-0",
+        "docs/vncdo.md +3/-4",
+        "tests/unit/test_command.py +6/-0",
+        "vncdotool/command.py +2/-0"
+      ],
+      "touches_tests": true,
+      "diff": "diff --git a/changes.d/641.txt b/changes.d/641.txt\nnew file mode 100644\nindex 00000000..cf74b371\n--- /dev/null\n+++ b/changes.d/641.txt\n@@ -0,0 +1 @@\n+`--warp` of 0 or less is a usage error, exit 2, instead of a traceback or a failed `pause` (@qixuancao, #641)\ndiff --git a/docs/vncdo.md b/docs/vncdo.md\nindex 9e0f01b8..e863067b 100644\n--- a/docs/vncdo.md\n+++ b/docs/vncdo.md\n@@ -358,10 +358,9 @@ for a server or an application that drops input sent too fast.\n \n `-w FACTOR` divides the duration of every `pause`, so `--warp 2` halves\n them and `--warp 0.5` doubles them, for replaying a recorded script faster\n-or slower than it was recorded. FACTOR must be more than 0: a negative one\n-is accepted but the first `pause` it scales fails, exit 30, and `0` ends in\n-a traceback, exit 1. It does not\n-change `--delay`, the steps of `drag`, or any wait on the server.\n+or slower than it was recorded. FACTOR must be more than 0; anything else\n+exits 2. It does not change `--delay`, the steps of `drag`, or any wait on\n+the server.\n \n ### `--force-caps`\n \ndiff --git a/tests/unit/test_command.py b/tests/unit/test_command.py\nindex 0b567ab7..1daf57a1 100644\n--- a/tests/unit/test_command.py\n+++ b/tests/unit/test_command.py\n@@ -1358,6 +1358,12 @@ def test_a_zero_timeout_is_accepted(self) -> None:\n     def test_a_negative_timeout_is_a_usage_error(self) -> None:\n         assert '--timeout' in self.usage_error(['-t', '-1', 'key', 'a'])\n \n+    def test_a_zero_warp_is_a_usage_error(self) -> None:\n+        assert '--warp' in self.usage_error(['-w', '0', 'pause', '1'])\n+\n+    def test_a_negative_warp_is_a_usage_error(self) -> None:\n+        assert '--warp' in self.usage_error(['-w', '-1', 'key', 'a'])\n+\n     def test_the_apple_input_wait_reaches_the_factory(self) -> None:\n         self.parse(['--quirk-apple-input-wait', '4.5', 'key', 'a'])\n         assert self.build_tool.return_value.apple_input_wait == 4.5\ndiff --git a/vncdotool/command.py b/vncdotool/command.py\nindex c8fc2adc..ea17c7ec 100644\n--- a/vncdotool/command.py\n+++ b/vncdotool/command.py\n@@ -1157,6 +1157,8 @@ def vncdo(argv: list[str] | None = None) -> None:\n         parser.error(f\"--timeout takes 0 (wait forever) or more seconds, not {options.timeout:g}\")\n     if options.quirk_apple_input_wait < 0:\n         parser.error(f\"--quirk-apple-input-wait takes 0 or more seconds, not {options.quirk_apple_input_wait:g}\")\n+    if not options.warp > 0:\n+        parser.error(f\"--warp takes a factor greater than 0, not {options.warp:g}\")\n \n     log.info(\"connecting to %s\", format_address(options.host, options.port, options.address_family))\n ",
+      "diff_truncated": false,
+      "shares_files_with": [
+        659,
+        660,
+        661
+      ]
+    }
+  ],
+  "overdue": [],
+  "missing_labels": [],
+  "pr_limit": {
+    "enabled": null
+  }
+}

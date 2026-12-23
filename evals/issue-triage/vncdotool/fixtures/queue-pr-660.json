@@ -1,0 +1,79 @@
+{
+  "_comment": "Eval fixture: the output of triage_queue.py frozen as of 2026-12-15T03:00:00Z, holding PR #660 alone. Treat it as the authoritative queue in place of running the script or the live API.",
+  "as_of": "2026-12-15T03:00:00Z",
+  "repo": "sibson/vncdotool",
+  "maintainer": "sibson",
+  "session_name": "vncdotool - Triage",
+  "batch": [],
+  "prs_waiting": [
+    {
+      "number": 660,
+      "title": "Print a one-line unexpected error when --logfile is set",
+      "author": "qixuancao",
+      "first_timer": true,
+      "opened": "2026-12-14",
+      "body": "With `--logfile`, `basicConfig` adds no stderr handler once the file handler exists, and the excepthook logged the traceback only to that file. An unexpected error (exit 1) left the terminal empty.\n\n`log_exceptions` now prints `Type: message` on stderr and still logs the traceback. An ERROR-level stderr handler was rejected: it would put the traceback back on the terminal. `vnclog` uses the same `setup_logging`, so it gets the same line.\n\nFixes #645\n",
+      "closes": [
+        {
+          "number": 645,
+          "title": "vncdo and vnclog lose, misplace or hang on an error, depending on --logfile, --json and stderr",
+          "opened": "2026-12-14",
+          "author": "sibson",
+          "labels": [
+            "bug",
+            "has-repro"
+          ],
+          "body": "\ud83e\udd16 Claude Code:\n\nWith `--logfile`, an unexpected error (exit 1) leaves stderr empty. The traceback goes only to the log file.\n\n```\n> vncdo --logfile x.log -w 0 pause 1; echo $?\n1\n```\n\nNothing is printed on stderr, and the traceback is in `x.log`.\n\n`setup_logging` sets `sys.excepthook = log_exceptions` when `--logfile` is given, and `logging.basicConfig` adds no stderr handler once the file handler exists. Every expected failure still prints its message on stderr. Only the unexpected one disappears, which is the case a user most needs to see.\n\nExpected: print at least a one-line error on stderr, and keep the traceback in the file.\n",
+          "comments": []
+        }
+      ],
+      "no_linked_issue": false,
+      "cited_issues": [
+        645
+      ],
+      "on_maintainer_issue": [
+        645
+      ],
+      "on_maintainer_only_issue": [
+        645
+      ],
+      "hours_after_issue": 2.4,
+      "drive_by": true,
+      "unaccepted_feature": [],
+      "author_activity": {
+        "days": 7,
+        "prs": 3,
+        "repos": 1
+      },
+      "pushed": "2026-12-14",
+      "mergeable": "UNKNOWN",
+      "checks": "ACTION_REQUIRED",
+      "failing": [],
+      "failed_tests": [],
+      "awaiting_approval": [
+        "OS-hosted VNC servers",
+        "VNCDotool CI",
+        "Decode call counts"
+      ],
+      "files": [
+        "changes.d/645.txt +1/-0",
+        "docs/vncdo.md +2/-2",
+        "tests/unit/test_command.py +51/-0",
+        "vncdotool/command.py +1/-0"
+      ],
+      "touches_tests": true,
+      "diff": "diff --git a/changes.d/645.txt b/changes.d/645.txt\nnew file mode 100644\nindex 00000000..5ec1ca29\n--- /dev/null\n+++ b/changes.d/645.txt\n@@ -0,0 +1 @@\n+With `--logfile`, an unexpected error still prints one line on stderr; the traceback stays in the log file (@qixuancao, #645)\ndiff --git a/docs/vncdo.md b/docs/vncdo.md\nindex 9e0f01b8..c50287e5 100644\n--- a/docs/vncdo.md\n+++ b/docs/vncdo.md\n@@ -427,8 +427,8 @@ whatever the verbosity.\n 5 MiB and keeping five old files beside it, and records there any error\n vncdo did not expect, with its traceback. It changes where the log goes,\n not how much of it there is: without `-v` little is logged. The error a\n-failed run ends with is still printed on stderr, except an unexpected one\n-(exit 1), whose traceback goes only to FILE.\n+failed run ends with is still printed on stderr. An unexpected one (exit 1)\n+prints one line there; its traceback stays in FILE.\n \n ```\n > vncdo -vv --logfile vncdo.log expect login.png\ndiff --git a/tests/unit/test_command.py b/tests/unit/test_command.py\nindex 0b567ab7..48603432 100644\n--- a/tests/unit/test_command.py\n+++ b/tests/unit/test_command.py\n@@ -5,6 +5,7 @@\n import logging\n import os\n import socket\n+import sys\n import tempfile\n import unittest\n from struct import pack\n@@ -1228,6 +1229,56 @@ def assertUsageError(self, call) -> str:\n         return stderr.getvalue()\n \n \n+class TestLogfileUnexpectedError(unittest.TestCase):\n+    \"\"\"`--logfile` must not hide the error a user most needs to see.\"\"\"\n+\n+    def setUp(self) -> None:\n+        super().setUp()\n+        self.patcher = mock.patch(\"vncdotool.command.PythonLoggingObserver\")\n+        self.patcher.start()\n+        self.addCleanup(self.patcher.stop)\n+        self.root = logging.getLogger()\n+        self.handlers = self.root.handlers[:]\n+        self.level = self.root.level\n+        self.hook = sys.excepthook\n+        self.addCleanup(self._restore_logging)\n+\n+    def _restore_logging(self) -> None:\n+        sys.excepthook = self.hook\n+        for handler in self.root.handlers[:]:\n+            if handler not in self.handlers:\n+                handler.close()\n+                self.root.removeHandler(handler)\n+        self.root.setLevel(self.level)\n+\n+    def test_an_unexpected_error_prints_one_line_and_keeps_the_traceback(self) -> None:\n+        with tempfile.TemporaryDirectory() as tmp:\n+            path = os.path.join(tmp, \"vncdo.log\")\n+            command.setup_logging(argparse.Namespace(logfile=path, verbose=0))\n+            self.assertIs(sys.excepthook, command.log_exceptions)\n+\n+            stderr = io.StringIO()\n+            try:\n+                raise RuntimeError(\"boom\")\n+            except RuntimeError:\n+                with contextlib.redirect_stderr(stderr):\n+                    sys.excepthook(*sys.exc_info())\n+            for handler in self.root.handlers:\n+                handler.flush()\n+\n+            printed = stderr.getvalue().strip()\n+            assert printed == \"RuntimeError: boom\"\n+            assert \"Traceback\" not in stderr.getvalue()\n+            with open(path, encoding=\"utf-8\") as logged_file:\n+                logged = logged_file.read()\n+            assert \"boom\" in logged\n+            assert \"Traceback\" in logged\n+\n+    def test_without_a_logfile_the_exception_hook_is_left_alone(self) -> None:\n+        command.setup_logging(argparse.Namespace(logfile=None, verbose=0))\n+        self.assertIs(sys.excepthook, self.hook)\n+\n+\n class TestVncdoArgumentParsing(CLIParsingTestCase):\n     \"\"\"Where `vncdo` stops reading options and starts reading commands.\n \ndiff --git a/vncdotool/command.py b/vncdotool/command.py\nindex c8fc2adc..ee2fa809 100644\n--- a/vncdotool/command.py\n+++ b/vncdotool/command.py\n@@ -96,6 +96,7 @@ class ExitStatus(enum.IntEnum):\n def log_exceptions(\n     type_: type[BaseException], value: BaseException, tb: TracebackType | None\n ) -> None:\n+    print(f\"{type_.__name__}: {value}\", file=sys.stderr)\n     log.critical(\"Unhandled exception:\", exc_info=(type_, value, tb))\n \n ",
+      "diff_truncated": false,
+      "shares_files_with": [
+        658,
+        659,
+        661
+      ]
+    }
+  ],
+  "overdue": [],
+  "missing_labels": [],
+  "pr_limit": {
+    "enabled": null
+  }
+}

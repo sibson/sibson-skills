@@ -1,2 +1,3 @@
 # Eval harness and its run output: megabytes of model responses per sweep.
 .evalwork
+evals/results/
