@@ -4,22 +4,20 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-REPO = HERE.parent
-SKILL = REPO / 'skills' / 'writing-code-comments'
-WORK = REPO / '.evalwork'
-VERDICTS = ('full', 'partial', 'missed')
+SKILL = HERE.parent
+REPO = SKILL.parents[1]
+WORK = REPO / '.evalwork' / SKILL.name
 
 
 def git(repo, *args):
     return subprocess.run(['git', '-C', str(repo), *args], capture_output=True, text=True, check=True).stdout
 
 
-def add_arguments(parser, skill=True):
-    if skill:
-        parser.add_argument(
-            '--skill', action='append', metavar='REF',
-            help='git ref of the skill to test, "worktree" or "none"; repeat to compare '
-            '(default: origin/main and worktree)')
+def add_arguments(parser):
+    parser.add_argument(
+        '--skill', action='append', metavar='REF',
+        help='git ref of the skill to test, "worktree" or "none"; repeat to compare '
+        '(default: origin/main and worktree)')
     parser.add_argument('--rounds', type=int, default=2)
     parser.add_argument('--jobs', type=int, default=6)
     parser.add_argument('--model', default='claude-opus-5-6')
@@ -40,8 +38,8 @@ def load_skills(options):
     return dict(load_skill(ref) for ref in options.skill or ['origin/main', 'worktree'])
 
 
-def output_dir(options, *parts):
-    out = WORK.joinpath(*parts, f'{options.model}-{options.effort}')
+def output_dir(options, name):
+    out = WORK / name / f'{options.model}-{options.effort}'
     out.mkdir(parents=True, exist_ok=True)
     return out
 

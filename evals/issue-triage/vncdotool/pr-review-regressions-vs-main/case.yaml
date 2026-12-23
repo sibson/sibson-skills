@@ -1,4 +1,0 @@
-schema_version: "1.1"
-name: pr-review-regressions-vs-main
-context:
-  scaffold_script: scaffold.sh
