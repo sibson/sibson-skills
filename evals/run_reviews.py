@@ -2,9 +2,7 @@ import argparse
 import json
 import sys
 
-from harness import HERE, add_arguments, ask, git, grade, list_of, load_skills, output_dir, run_all
-
-VERDICTS = ('full', 'partial', 'missed')
+from harness import SKILL, VERDICTS, add_arguments, ask, git, grade, list_of, load_skills, output_dir, run_all
 
 
 def checkout(review, tree):
@@ -24,8 +22,8 @@ def main():
     parser.add_argument('--review', action='append', help='a file in reviews/, without .json (default: all)')
     options = parser.parse_args()
     skills = load_skills(options)
-    out = output_dir(options, 'reviews')
-    reviews = {p.stem: json.loads(p.read_text()) for p in sorted((HERE / 'reviews').glob('*.json'))
+    out = output_dir(options, SKILL.name, 'reviews')
+    reviews = {p.stem: json.loads(p.read_text()) for p in sorted((SKILL / 'evals' / 'reviews').glob('*.json'))
                if not options.review or p.stem in options.review}
 
     def work(job):

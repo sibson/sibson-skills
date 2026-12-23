@@ -2,7 +2,7 @@ import argparse
 import json
 import sys
 
-from harness import HERE, SKILL, add_arguments, ask, grade, list_of, load_skills, output_dir, run_all
+from harness import SKILL, add_arguments, ask, grade, list_of, load_skills, output_dir, run_all
 
 GRADES = {'type': 'object', 'required': ['results'], 'properties': {'results': list_of({
     'expectation': {'type': 'string'}, 'passed': {'type': 'boolean'}, 'evidence': {'type': 'string'}})}}
@@ -14,8 +14,8 @@ def main():
     parser.add_argument('--case', type=int, action='append', help='run only this case id; repeatable')
     options = parser.parse_args()
     skills = load_skills(options)
-    out = output_dir(options, 'evals')
-    cases = [c for c in json.loads((HERE / 'evals.json').read_text())['evals']
+    out = output_dir(options, SKILL.name, 'evals')
+    cases = [c for c in json.loads((SKILL / 'evals' / 'evals.json').read_text())['evals']
              if not options.case or c['id'] in options.case]
 
     def work(job):
