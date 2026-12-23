@@ -5,6 +5,7 @@ import json
 import re
 import subprocess
 import sys
+from collections.abc import Collection
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -25,7 +26,7 @@ QUERY = """query($owner:String!,$name:String!,$cursor:String){repository(owner:$
     labels(first:20){nodes{name}} comments(last:1){nodes{id body author{login} createdAt}}
     closedByPullRequestsReferences(first:5,includeClosedPrs:false){nodes{number state}}}}
   pullRequests(states:OPEN,first:100){nodes{number title updatedAt lastEditedAt isDraft headRefOid
-    authorAssociation author{login}
+    authorAssociation author{login} milestone{title} labels(first:20){nodes{name}}
     commits(last:1){nodes{commit{committedDate statusCheckRollup{state}}}}
     comments(last:1){nodes{id author{login} createdAt}}
     reviews(last:1){nodes{id author{login} submittedAt}}
@@ -127,27 +128,55 @@ def issue_status(issue: dict) -> str:
     return "ready"
 
 
-def classify(pages: list[dict], maintainer: str, repo: str, today: datetime, overdue_days: int) -> dict:
+def open_issues(pages: list[dict]) -> list[dict]:
+    return [n for p in pages for n in p["data"]["repository"]["issues"]["nodes"]]
+
+
+def open_pulls(pages: list[dict]) -> list[dict]:
+    return pages[0]["data"]["repository"]["pullRequests"]["nodes"]
+
+
+def in_milestone(item: dict, milestone: str | None) -> bool:
+    return bool(milestone) and (item.get("milestone") or {}).get("title") == milestone
+
+
+def issues_closed_by(pr: dict) -> set[str]:
+    return {str(i["number"]) for i in pr["closingIssuesReferences"]["nodes"]}
+
+
+def classify(pages: list[dict], maintainer: str, repo: str, today: datetime, overdue_days: int,
+             blocking: Collection[str] = (), deferred_milestone: str | None = None) -> dict:
     cutoff = today - timedelta(days=overdue_days)
-    issues = [n for p in pages for n in p["data"]["repository"]["issues"]["nodes"]]
-    prs = pages[0]["data"]["repository"]["pullRequests"]["nodes"]
+    issues, prs = open_issues(pages), open_pulls(pages)
+    deferred = [n for i in [*issues, *prs]
+                if in_milestone(i, deferred_milestone) and (n := str(i["number"])) not in blocking]
     pr_states = {str(pr["number"]): pr_status(pr, maintainer, repo) for pr in prs}
-    closes = {str(i["number"]): str(pr["number"]) for pr in prs if not pr["isDraft"]
-              for i in pr["closingIssuesReferences"]["nodes"]}
-    out = {"untriaged": [], "quiet": [], "not_ready": {}, "ranked": [], "open_prs": [], "titles": {}}
+    live = [pr for pr in prs if str(pr["number"]) not in deferred]
+    closes = {n: str(pr["number"]) for pr in live if not pr["isDraft"] for n in issues_closed_by(pr)}
+    only_deferred_pr = ({n for pr in prs if str(pr["number"]) in deferred for n in issues_closed_by(pr)}
+                        - {n for pr in live for n in issues_closed_by(pr)} - set(blocking))
+    out = {"untriaged": [], "quiet": [], "not_ready": {}, "ranked": [], "open_prs": [], "titles": {},
+           "deferred": deferred, "states": dict(pr_states)}
     for issue in issues:
         n = str(issue["number"])
         out["titles"][n] = issue["title"]
         if untriaged(issue, maintainer):
             out["untriaged"].append(n)
+            out["states"][n] = "untriaged"
             continue
         if quiet(issue, maintainer, cutoff):
             out["quiet"].append(n)
+            out["states"][n] = "quiet"
+            continue
+        if n in deferred:
             continue
         status = issue_status(issue)
-        if n in closes:
+        if n in only_deferred_pr:
+            status = "pr-deferred"
+        elif n in closes:
             pr_state = pr_states[closes[n]]
             status = {"own": "own-pr", "ready": "ready"}.get(pr_state, f"pr-{pr_state}")
+        out["states"][n] = status
         if status == "ready":
             out["ranked"].append(n)
             if n in closes:
@@ -158,8 +187,10 @@ def classify(pages: list[dict], maintainer: str, repo: str, today: datetime, ove
     for pr in prs:
         n = str(pr["number"])
         out["titles"][n] = pr["title"]
+        if n in deferred:
+            continue
         state = pr_states[n]
-        closed = {str(i["number"]) for i in pr["closingIssuesReferences"]["nodes"]}
+        closed = issues_closed_by(pr)
         if state in ("own", "bot", "draft") or (closed and state != "ready"):
             continue
         if state != "ready":
@@ -170,14 +201,20 @@ def classify(pages: list[dict], maintainer: str, repo: str, today: datetime, ove
     return out
 
 
-def blockers(pages: list[dict], ranked: list[str], label: str | None, milestone: str | None) -> list[str]:
-    issues = {str(i["number"]): i for p in pages for i in p["data"]["repository"]["issues"]["nodes"]}
-    hits = []
-    for n in ranked:
-        i = issues.get(n)
-        if i and ((label and label in labels(i)) or (milestone and (i["milestone"] or {}).get("title") == milestone)):
-            hits.append(n)
-    return hits
+def blockers(pages: list[dict], label: str | None, milestone: str | None) -> list[str]:
+    return [str(i["number"]) for i in [*open_issues(pages), *open_pulls(pages)]
+            if (label and label in labels(i)) or in_milestone(i, milestone)]
+
+
+def ranked_blockers(pages: list[dict], ranked: list[str], blocking: list[str]) -> list[str]:
+    fixed = {n for pr in open_pulls(pages) if str(pr["number"]) in blocking for n in issues_closed_by(pr)}
+    return [n for n in ranked if n in blocking or n in fixed]
+
+
+def blocker_report(pages: list[dict], classified: dict, blocking: list[str]) -> list[dict]:
+    prs = {str(pr["number"]) for pr in open_pulls(pages)}
+    return [{"number": int(n), "kind": "pr" if n in prs else "issue", "title": classified["titles"][n],
+             "state": classified["states"][n]} for n in blocking]
 
 
 def last_release() -> tuple[str, str] | None:
@@ -204,9 +241,28 @@ def _ticked(line: str) -> list[str]:
     return re.findall(r"`([^`]+)`", line)
 
 
+def release_milestones(text: str) -> dict:
+    found: dict = {}
+    fallback = None
+    for statement in re.split(r"(?<=[.;])\s+|\n(?=\s*(?:[-*]\s+)?\w+:)|\n\s*\n", text):
+        m = re.search(r"milestone\s+`([^`]+)`", statement, re.I)
+        if not m:
+            continue
+        if re.search(r"\bdefer|not in the next release", " ".join(statement.split()), re.I):
+            found.setdefault("deferred_milestone", m.group(1))
+        elif re.search(r"\bblock", statement, re.I):
+            found.setdefault("blocker_milestone", m.group(1))
+        else:
+            fallback = fallback or m.group(1)
+    if fallback:
+        found.setdefault("blocker_milestone", fallback)
+    return found
+
+
 def read_project(path: Path) -> dict:
     project: dict = {"release_section": False}
     section = ""
+    release: list[str] = []
     for line in path.read_text().splitlines():
         if line.startswith("## "):
             section = line[3:].strip().lower()
@@ -214,8 +270,7 @@ def read_project(path: Path) -> dict:
             continue
         low = line.lower()
         if section == "release":
-            if m := re.search(r"milestone\s+`([^`]+)`", line):
-                project["blocker_milestone"] = m.group(1)
+            release.append(line)
             if m := re.search(r"label(?:led)?\s+`([^`]+)`", line):
                 project["blocker_label"] = m.group(1)
             if m := re.match(r"\s*(due_months|overdue_months):\s*(\d+)", line):
@@ -231,7 +286,7 @@ def read_project(path: Path) -> dict:
         elif "overdue" in low and "overdue_days" not in project:
             if m := re.search(r"(\d+)\s*days", line):
                 project["overdue_days"] = int(m.group(1))
-    return project
+    return project | release_milestones("\n".join(release))
 
 
 def history(data: dict, ranked: list[str]) -> dict[str, dict]:
@@ -252,6 +307,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--overdue-days", type=int)
     p.add_argument("--blocker-label")
     p.add_argument("--blocker-milestone")
+    p.add_argument("--deferred-milestone")
     p.add_argument("--due-months", type=int)
     p.add_argument("--overdue-months", type=int)
     p.add_argument("--mood", choices=rank.MOODS)
@@ -265,7 +321,8 @@ def main(argv: list[str] | None = None) -> int:
         p.error(f"{args.project} not found: run from the repo root, or pass --project")
     project = read_project(args.project)
     for key, default in (("repo", None), ("maintainer", None), ("overdue_days", 90), ("blocker_label", None),
-                         ("blocker_milestone", None), ("due_months", 3), ("overdue_months", 6)):
+                         ("blocker_milestone", None), ("deferred_milestone", None), ("due_months", 3),
+                         ("overdue_months", 6)):
         if getattr(args, key) is None:
             setattr(args, key, project.get(key, default))
     if not args.repo or not args.maintainer:
@@ -275,7 +332,8 @@ def main(argv: list[str] | None = None) -> int:
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "gather.json").write_text(json.dumps(pages))
     now = datetime.now(timezone.utc)
-    c = classify(pages, args.maintainer, args.repo, now, args.overdue_days)
+    blocking = blockers(pages, args.blocker_label, args.blocker_milestone)
+    c = classify(pages, args.maintainer, args.repo, now, args.overdue_days, blocking, args.deferred_milestone)
     items = store.gathered(pages)
     ranked = c["ranked"]
     fps = {n: items[n][1] for n in ranked}
@@ -288,18 +346,17 @@ def main(argv: list[str] | None = None) -> int:
         stale = store.needs_scoring(data, fps)
         seen = history(data, ranked)
 
-    pr_numbers = {str(pr["number"]) for pr in pages[0]["data"]["repository"]["pullRequests"]["nodes"]}
+    pr_numbers = {str(pr["number"]) for pr in open_pulls(pages)}
     threads = [thread(args.repo, n, "pr" if n in pr_numbers else "issue") for n in stale]
 
     release = last_release()
-    blocking = blockers(pages, ranked, args.blocker_label, args.blocker_milestone)
     rank_args = ["--repo", args.repo, "--root", str(args.root), "--updated", str(args.out / "updated.json"),
                  "--untriaged", str(len(c["untriaged"])), "--limit", str(args.limit),
                  "--due-months", str(args.due_months), "--overdue-months", str(args.overdue_months)]
     if release:
         rank_args += ["--last-release", release[1]]
-    if blocking:
-        rank_args += ["--blockers", ",".join(blocking)]
+    if boosted := ranked_blockers(pages, ranked, blocking):
+        rank_args += ["--blockers", ",".join(boosted)]
     if c["open_prs"]:
         rank_args += ["--open-prs", ",".join(c["open_prs"])]
     if args.mood:
@@ -324,7 +381,8 @@ def main(argv: list[str] | None = None) -> int:
         "release_section": project["release_section"],
         "blocker_rule": bool(args.blocker_label or args.blocker_milestone),
         "untriaged": c["untriaged"], "quiet": c["quiet"], "not_ready": c["not_ready"],
-        "ranked": ranked, "blockers": blocking, "open_prs": c["open_prs"],
+        "deferred": {"milestone": args.deferred_milestone, "items": c["deferred"]},
+        "ranked": ranked, "blockers": blocker_report(pages, c, blocking), "open_prs": c["open_prs"],
         "shown_before": seen,
         "titles": {n: c["titles"][n] for n in ranked},
         "ranking": ranking,

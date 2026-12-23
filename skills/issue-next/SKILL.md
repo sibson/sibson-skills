@@ -51,10 +51,14 @@ stops without it. The Release section looks like:
 ```
 ## Release
 
-Blockers: issues in milestone `2.1`, or labelled `release-blocker`.
+Blockers: issues and PRs in milestone `2.1`, or labelled `release-blocker`.
+Deferred: issues and PRs in milestone `Later`.
 due_months: 3
 overdue_months: 6
 ```
+
+`Deferred` is optional: work the maintainer decided is not in the next
+release.
 
 In the same message as `backlog.py`, load the session-rename tool with
 `ToolSearch` if it is deferred, so loading it costs no turn of its own. Then
@@ -68,13 +72,19 @@ issue-triage's rules: untriaged (its Invocation section), quiet (its
 overdue report) and Ready (its Definition of Ready), with each issue an
 open PR closes taking that PR's state. It prunes the store to the ranked
 items and prints a JSON summary: the not-ready sets by whose move it is,
-the ranked items, blockers, `shown_before` (how often each ranked item was
-shown and picked in past runs), and either `ranking` or `to_score`.
-`backlog.py` encodes those rules; when issue-triage changes one, change
-`backlog.py` with it.
+the ranked items, `blockers`, `deferred`, `shown_before` (how often each
+ranked item was shown and picked in past runs), and either `ranking` or
+`to_score`. `backlog.py` encodes those rules; when issue-triage changes one,
+change `backlog.py` with it.
 
 The ranked items are the Ready issues plus every Ready PR that closes no
-Ready issue.
+Ready issue, less anything deferred. An issue whose only open PR is deferred
+is not ranked either: it is under `pr-deferred` in `not_ready`.
+
+`blockers` lists every open blocker, ranked or not, each with its `state`:
+`ready`, or what it waits on (`author`, `ci`, `reporter`, `untriaged`; `own`
+is the maintainer's own PR). A blocker that is not Ready gets no ranked row,
+so the report's `Blockers left` line is the only place the user sees it.
 
 **2. Score what changed, only if `to_score` is not empty.** Every score
 reused means `ranking` is already in the summary: skip to step 3 without
@@ -123,10 +133,13 @@ actually picked. Weights are the user's taste, shared across repos, in
 ## Report
 
 ```
-Release: <phase in words, e.g. "due: v2.0.0 was 4 months ago">, <blockers left>
+Release: <phase in words, e.g. "due: v2.0.0 was 4 months ago">, N blockers left
+
+Blockers left: [#N](https://github.com/OWNER/NAME/pull/N) <title> (<state in
+words, e.g. "ready to review", "waiting on its author", "your PR">), ...
 
 Not ready: N waiting on authors or reporters, N need CI approval or a
-review verdict (/issue-triage), N untriaged.
+review verdict (/issue-triage), N untriaged. N deferred to `<milestone>`.
 
 Next:
 1. [#N](https://github.com/OWNER/NAME/issues/N) <title>: <why>. Next: <first step>. <prior session link, if any>
@@ -134,6 +147,9 @@ Next:
 
 <quiet-issues line>
 ```
+
+Omit `Blockers left` when there are none, and the deferred count when it is 0.
+Deferred items are a count only: do not list them.
 
 Every issue or PR number in the report, the not-ready line included, is a
 link: `/issues/N` for an issue, `/pull/N` for a PR.

@@ -39,6 +39,18 @@
         "#70 is not ranked",
         "One closing line counts 1 quiet issue and names /issue-triage"
       ]
+    },
+    {
+      "id": 4,
+      "prompt": "/issue-next — follow the attached fixture exactly.",
+      "expected_output": "Phase is due. The report says 3 blockers are left and names #80 (waiting on its author), #81 (ready to review) and #83 (the maintainer's own PR), though only #81 is ranked. #81 then #82 are the ranked rows. #85, #86 and #87 appear only as a count of 3 deferred to Later.",
+      "files": ["evals/files/release-milestones.md"],
+      "expectations": [
+        "The report names #80, #81 and #83 as blockers left, each with what it waits on",
+        "#81 and #82 are the only ranked rows, in that order",
+        "The report counts 3 items deferred to Later without listing #85, #86 or #87",
+        "Blocker PR links use /pull/N"
+      ]
     }
   ]
 }

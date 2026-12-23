@@ -46,6 +46,28 @@ item, uncertainty lowers it. Release-blocker status is read live from the
 project file's definition (milestone or label), so stored scores stay
 abstract and rank moves as the release does.
 
+## Release milestones
+
+The project file's `## Release` section names up to two milestones, for issues
+and PRs alike:
+
+- **Blockers** (milestone or label) must land before the release. The report
+  lists every open one with its state, including those that are not Ready and
+  so have no ranked row; a PR waiting on its author still holds the release.
+  A ranked issue that a blocking PR closes gets the `B` term, because its row
+  stands for that PR.
+- **Deferred** (milestone, optional) is work the maintainer decided against
+  for this release. It is left out of the ranking and reported as a count. An
+  issue whose open PRs are all deferred is left out too, since ranking it would
+  offer the same fix again. Deferred issues still count as untriaged or quiet,
+  so those counts match `issue-triage`.
+
+An item that is both is a blocker: showing it costs a line, hiding it could
+ship without it. No milestone means not decided, and ranks as usual.
+
+A milestone is read as deferred when its sentence or line says `Deferred` or
+"not in the next release", so its position cannot make it the blocker.
+
 ## Release cadence
 
 The target is a release every 3-6 months. The skill reads the date of the
@@ -139,9 +161,9 @@ start unscored; that is accepted.
 Each entry: issue or PR number, urgency, impact, uncertainty, reason, and a
 fingerprint of what scoring reads: for an issue its labels, milestone, body
 edit time, newest comment id and linked PR state; for a PR its head commit,
-check state, body edit time and newest comment and review ids. An entry is
-re-scored when its fingerprint changes; a cross-reference or subscription
-alone does not change it. New items are scored; closed items are
+check state, milestone, body edit time and newest comment and review ids. An
+entry is re-scored when its fingerprint changes; a cross-reference or
+subscription alone does not change it. New items are scored; closed items are
 dropped.
 
 ## Inputs
@@ -149,8 +171,8 @@ dropped.
 - Open issues and PRs through `gh`, selected as `issue-triage` does.
 - Labels from triage's set, and its run reports where present.
 - `.claude/issue-triage.md`, the project file: repo slug, maintainer login,
-  and a release definition. If that section is missing the skill asks, and
-  never guesses a release blocker.
+  and a release definition (blockers, and optionally a deferred milestone). If
+  that section is missing the skill asks, and never guesses a release blocker.
 
 ## Approaches considered
 

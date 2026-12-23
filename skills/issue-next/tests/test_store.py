@@ -86,8 +86,13 @@ class StoreTest(unittest.TestCase):
         for over in ({"headRefOid": "b"},
                      {"commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "SUCCESS"}}}]}},
                      {"reviews": {"nodes": [{"id": "r1"}]}},
-                     {"comments": {"nodes": [{"id": "c1"}]}}):
+                     {"comments": {"nodes": [{"id": "c1"}]}},
+                     {"milestone": {"title": "2.1"}}):
             self.assertNotEqual(base, store.pr_fingerprint(pr(**over)), over)
+
+    def test_pr_without_a_milestone_keeps_its_stored_fingerprint(self):
+        node = {"headRefOid": "a", "lastEditedAt": None, "milestone": None}
+        self.assertEqual(store.pr_fingerprint(node), store.fingerprint("PR", "a", None, None, None, None))
 
     def test_needs_scoring_new_and_changed(self):
         data = store.load(self.path)

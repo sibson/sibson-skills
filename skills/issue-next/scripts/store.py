@@ -88,8 +88,9 @@ def issue_fingerprint(node: dict) -> str:
 def pr_fingerprint(node: dict) -> str:
     commits = (node.get("commits") or {}).get("nodes") or []
     rollup = commits[-1]["commit"].get("statusCheckRollup") if commits else None
+    milestone = (node.get("milestone") or {}).get("title")
     return fingerprint("PR", node.get("headRefOid"), (rollup or {}).get("state"), node.get("lastEditedAt"),
-                       _last_id(node, "comments"), _last_id(node, "reviews"))
+                       _last_id(node, "comments"), _last_id(node, "reviews"), *([milestone] if milestone else []))
 
 
 def needs_scoring(store: dict, current: dict[str, str]) -> list[str]:

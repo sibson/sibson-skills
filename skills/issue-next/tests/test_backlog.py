@@ -11,9 +11,10 @@ import backlog
 NOW = datetime(2026, 12, 15, tzinfo=timezone.utc)
 
 
-def issue(number, labels=(), comment=None, body="report", author="reporter", closed_by=()):
+def issue(number, labels=(), comment=None, body="report", author="reporter", closed_by=(), milestone=None):
     return {"number": number, "title": f"issue {number}", "updatedAt": "2026-12-01T00:00:00Z",
-            "lastEditedAt": None, "body": body, "author": {"login": author}, "milestone": None,
+            "lastEditedAt": None, "body": body, "author": {"login": author},
+            "milestone": {"title": milestone} if milestone else None,
             "labels": {"nodes": [{"name": n} for n in labels]},
             "comments": {"nodes": [comment] if comment else []},
             "closedByPullRequestsReferences": {"nodes": [{"number": n, "state": "OPEN"} for n in closed_by]}}
@@ -24,18 +25,22 @@ def comment(body, author="sibson", at="2026-12-01T00:00:00Z"):
 
 
 def pr(number, author="contrib", closes=(), rollup="SUCCESS", pushed="2026-12-02T00:00:00Z",
-       review_at=None, draft=False):
+       review_at=None, draft=False, labels=(), milestone=None):
     return {"number": number, "title": f"pr {number}", "updatedAt": "2026-12-02T00:00:00Z", "lastEditedAt": None,
             "isDraft": draft, "headRefOid": "sha", "authorAssociation": "CONTRIBUTOR", "author": {"login": author},
             "commits": {"nodes": [{"commit": {"committedDate": pushed, "statusCheckRollup": {"state": rollup}}}]},
             "comments": {"nodes": [comment("look again", at=review_at)] if review_at else []},
-            "reviews": {"nodes": []},
+            "reviews": {"nodes": []}, "milestone": {"title": milestone} if milestone else None,
+            "labels": {"nodes": [{"name": n} for n in labels]},
             "closingIssuesReferences": {"nodes": [{"number": n} for n in closes]}}
 
 
-def classify(issues, prs=()):
-    pages = [{"data": {"repository": {"issues": {"nodes": list(issues)}, "pullRequests": {"nodes": list(prs)}}}}]
-    return backlog.classify(pages, "sibson", "a/b", NOW, 90)
+def pages(issues, prs=()):
+    return [{"data": {"repository": {"issues": {"nodes": list(issues)}, "pullRequests": {"nodes": list(prs)}}}}]
+
+
+def classify(issues, prs=(), **kw):
+    return backlog.classify(pages(issues, prs), "sibson", "a/b", NOW, 90, **kw)
 
 
 class ClassifyTest(unittest.TestCase):
@@ -84,6 +89,72 @@ class ClassifyTest(unittest.TestCase):
         c = classify([], [pr(10, author="dependabot"), pr(11, draft=True), pr(12, author="sibson")])
         self.assertEqual((c["ranked"], c["not_ready"]), ([], {}))
 
+    def test_deferred_issues_and_prs_are_listed_but_not_ranked(self):
+        c = classify([issue(1, ["confirmed"], milestone="Later"), issue(2, ["confirmed"])],
+                     [pr(10, milestone="Later"), pr(11, author="sibson", milestone="Later"), pr(12)],
+                     deferred_milestone="Later")
+        self.assertEqual(c["deferred"], ["1", "10", "11"])
+        self.assertEqual(c["ranked"], ["2", "12"])
+        self.assertEqual(c["open_prs"], ["12"])
+        self.assertEqual(c["not_ready"], {})
+
+    def test_deferred_issue_still_counts_as_untriaged_or_quiet(self):
+        old = comment("Which server?", at="2024-06-01T00:00:00Z")
+        c = classify([issue(1, milestone="Later"), issue(2, ["confirmed"], old, milestone="Later")],
+                     deferred_milestone="Later")
+        self.assertEqual((c["untriaged"], c["quiet"], c["deferred"]), (["1"], ["2"], ["1", "2"]))
+
+    def test_issue_whose_only_open_pr_is_deferred_is_not_ranked(self):
+        c = classify([issue(1, ["confirmed"]), issue(2, ["confirmed"]), issue(3, ["confirmed"])],
+                     [pr(10, closes=[1], milestone="Later"), pr(11, closes=[2], milestone="Later", draft=True),
+                      pr(12, closes=[3]), pr(13, closes=[3], milestone="Later", rollup="FAILURE")],
+                     deferred_milestone="Later")
+        self.assertEqual(c["not_ready"], {"pr-deferred": ["1", "2"]})
+        self.assertEqual(c["ranked"], ["3"])
+        self.assertEqual(c["open_prs"], ["3"])
+
+    def test_a_blocker_is_never_deferred(self):
+        c = classify([issue(1, ["confirmed"], milestone="Later")], blocking=["1"], deferred_milestone="Later")
+        self.assertEqual((c["ranked"], c["deferred"]), (["1"], []))
+
+    def test_no_deferred_milestone_defers_nothing(self):
+        c = classify([issue(1, ["confirmed"])])
+        self.assertEqual((c["ranked"], c["deferred"]), (["1"], []))
+
+
+class BlockersTest(unittest.TestCase):
+    def test_blockers_are_open_issues_and_prs_by_milestone_or_label(self):
+        found = backlog.blockers(
+            pages([issue(1, milestone="2.1"), issue(2, ["release-blocker"]), issue(3, milestone="Later")],
+                  [pr(10, milestone="2.1"), pr(11, labels=["release-blocker"]), pr(12)]),
+            "release-blocker", "2.1")
+        self.assertEqual(found, ["1", "2", "10", "11"])
+
+    def test_no_rule_finds_no_blockers(self):
+        self.assertEqual(backlog.blockers(pages([issue(1)], [pr(10)]), None, None), [])
+
+    def test_report_gives_the_state_of_blockers_that_are_not_ranked(self):
+        ps = pages([issue(1, ["needs-info"], milestone="2.1"), issue(2, milestone="2.1")],
+                   [pr(10, rollup="FAILURE", milestone="2.1"), pr(11, author="sibson", milestone="2.1"),
+                    pr(12, milestone="2.1"), pr(13, draft=True, milestone="2.1")])
+        blocking = backlog.blockers(ps, None, "2.1")
+        c = backlog.classify(ps, "sibson", "a/b", NOW, 90, blocking=blocking)
+        report = backlog.blocker_report(ps, c, blocking)
+        self.assertEqual([(b["number"], b["kind"], b["state"]) for b in report], [
+            (1, "issue", "reporter"), (2, "issue", "untriaged"), (10, "pr", "author"), (11, "pr", "own"),
+            (12, "pr", "ready"), (13, "pr", "draft")])
+        self.assertEqual(report[0]["title"], "issue 1")
+
+    def test_ranked_issue_closed_by_a_blocking_pr_ranks_as_a_blocker(self):
+        ps = pages([issue(1, ["confirmed"]), issue(2, ["confirmed"])],
+                   [pr(10, closes=[1], milestone="2.1"), pr(11, milestone="2.1", rollup="FAILURE")])
+        self.assertEqual(backlog.ranked_blockers(ps, ["1", "2"], ["10", "11"]), ["1"])
+
+    def test_query_asks_for_pr_milestone_and_labels(self):
+        prs = backlog.QUERY.split("pullRequests(")[1]
+        self.assertIn("milestone{title}", prs)
+        self.assertIn("labels(first:20){nodes{name}}", prs)
+
 
 PROJECT = """# issue-triage: demo
 
@@ -122,6 +193,28 @@ class ReadProjectTest(unittest.TestCase):
         project = self.read(PROJECT.split("## Release")[0])
         self.assertFalse(project["release_section"])
         self.assertNotIn("blocker_label", project)
+
+    def release(self, text):
+        project = self.read(f"## Release\n\n{text}\n")
+        return project.get("blocker_milestone"), project.get("deferred_milestone")
+
+    def test_reads_deferred_milestone_on_its_own_line(self):
+        self.assertEqual(self.release("Blockers: issues and PRs in milestone `2.1`\n"
+                                      "Deferred: issues and PRs in milestone `Later`"), ("2.1", "Later"))
+
+    def test_reads_deferred_milestone_from_wrapped_prose(self):
+        self.assertEqual(self.release(
+            "Blockers: issues and PRs in milestone `Next release`. Milestone `Later` means\n"
+            "the maintainer decided it is not in the next release; no milestone means not\n"
+            "decided. Put the reason on the issue or PR."), ("Next release", "Later"))
+
+    def test_deferred_milestone_never_becomes_the_blocker(self):
+        self.assertEqual(self.release("Deferred: milestone `Later`.\nBlockers: milestone `2.1`."), ("2.1", "Later"))
+        self.assertEqual(self.release("Blockers: labelled `urgent`.\nDeferred: milestone `Later`."), (None, "Later"))
+
+    def test_later_mentions_of_a_milestone_do_not_replace_the_blocker(self):
+        self.assertEqual(self.release("Blockers: issues in milestone `2.1`.\n\nThe milestone `2.0` is shipped."),
+                         ("2.1", None))
 
 
 if __name__ == "__main__":
