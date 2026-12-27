@@ -68,8 +68,9 @@ handled, nor are attached flags (`-fhead=x`) or a call inside `if … then`. A s
 adds code without adding protection.
 
 `gh pr create` pushes the local branch, so the gate checks that, and refuses
-uncommitted code. Every other route, and `gh pr create --head`, uses what is
-already pushed, so the gate checks the commit on the remote. A command that
+uncommitted changes to tracked code. The reviewer looks for a forgotten new file.
+Every other route, and `gh pr create --head`, uses what is already pushed, so the
+gate refuses when that is not the commit checked out or on the named branch. A command that
 changes or pushes the branch first is refused where that would change the answer.
 
 A pull request named by number is read from `refs/pull/N/head`. Its base comes

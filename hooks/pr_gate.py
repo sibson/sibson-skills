@@ -21,6 +21,7 @@ DOCS = ['**/*.md', '**/*.markdown', '**/*.rst', '**/*.adoc', '**/*.org', '**/*.l
 TESTS = ['**/test/**', '**/tests/**', '**/test_*', '**/*_test.*', '**/*.test.*', '**/*.spec.*']
 REVIEWER = 'sibson-skills:pr-reviewer'
 TIME_LIMIT = 45
+RECENT = 50
 
 BUILD = '''This pull request adds %(added)d source lines, and no alternative to its design has been built. That comes before /simplify.
 
@@ -184,6 +185,10 @@ def change(cwd, base, head, repo, number, pushed):
         end = pushed_tip(cwd, remote, head)
     else:
         end = resolve(cwd, branch if head else 'HEAD')
+    here = resolve(cwd, 'refs/heads/' + branch if head else 'HEAD')
+    if pushed and end != here:
+        raise Refusal('PR gate: the pushed commit, %s, is not the one here, %s. Push your commits, or check out the pull request\'s branch and '
+                      'pull it, in a call of its own. Then try again.' % (end[:12], here[:12] if here else 'which has no branch %s' % branch))
     base = base or git(cwd, 'config', 'branch.%s.gh-merge-base' % branch)
     base = base or (git(cwd, 'symbolic-ref', '--short', 'refs/remotes/%s/HEAD' % remote) or remote + '/main').split('/', 1)[1]
     tip = resolve(cwd, 'refs/remotes/%s/%s' % (remote, base)) or resolve(cwd, base)
@@ -206,8 +211,15 @@ def records(cwd, *kinds):
     return [e for e in reversed(load(records_path(cwd))) if e['kind'] in kinds]
 
 
+def passes(cwd, kind):
+    newest = {}
+    for e in records(cwd, kind):
+        newest.setdefault((e['start'], e['end']), e['verdict'])
+    return [span for span, verdict in newest.items() if verdict == 'pass']
+
+
 def record(cwd, kind, start, end, verdict, **fields):
-    joined = {e['start'] for e in records(cwd, kind) if e['end'] == start and e['verdict'] == 'pass'}
+    joined = {first for first, last in passes(cwd, kind) if last == start}
     for first in {start, *joined}:
         append(records_path(cwd), kind=kind, start=first, end=end, verdict=verdict, **fields)
 
@@ -220,21 +232,24 @@ def same_change(c, start, end):
 
 
 def verdict(c, kind):
-    return next((e['verdict'] for e in records(c['cwd'], kind) if same_change(c, e['start'], e['end'])), None)
+    return next((e['verdict'] for e in records(c['cwd'], kind)[:RECENT] if same_change(c, e['start'], e['end'])), None)
 
 
 def earlier(c, kind):
-    for e in records(c['cwd'], kind):
-        if e['verdict'] == 'pass' and e['start'] == c['start'] and e['end'] != c['end'] and git(
-                c['cwd'], 'merge-base', '--is-ancestor', e['end'], c['end']) is not None:
-            return e['end']
+    for start, end in passes(c['cwd'], kind):
+        if start == c['start'] and end != c['end'] and git(c['cwd'], 'merge-base', '--is-ancestor', end, c['end']) is not None:
+            return end
     return None
+
+
+def uncommitted(c):
+    return must(c['cwd'], 'status', '--porcelain', '--untracked-files=no', '--', *c['code'])
 
 
 def refusal(wanted, model):
     c = change(**wanted)
     config = c['config']
-    if not (wanted['head'] or wanted['number']) and must(c['cwd'], 'status', '--porcelain', '--untracked-files=no', '--', *c['code']):
+    if not (wanted['head'] or wanted['number']) and uncommitted(c):
         return 'PR gate: there are uncommitted changes to code, which no check has seen. Commit or undo them, then re-run this.'
     if not c['patch']:
         return None
@@ -359,9 +374,11 @@ def done(summary, *options):
     if not text.strip():
         sys.exit('%s is empty; say what /simplify changed' % summary)
     c = change(**here(options))
+    if uncommitted(c):
+        sys.exit('Commit or undo the changes to code first, so that the record covers them.')
     if not started(c['cwd']):
         sys.exit('/simplify has not run in %s since the last run was recorded. cd there in a call of its own, then invoke the simplify '
-                 'skill with the Skill tool.' % c['cwd'])
+                 'skill with the Skill tool. If the session does not stay in that folder, use the run command instead.' % c['cwd'])
     record(c['cwd'], 'simplify', c['start'], c['end'], 'pass', top=top_level(c['cwd']), summary=text)
     print('simplify run recorded for %s..%s' % (c['start'][:12], c['end'][:12]))
 

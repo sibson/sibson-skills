@@ -77,14 +77,14 @@ def from_api(cwd, words):
 def from_gh(cwd, words):
     repo = option(words, '-R', '--repo')
     words = without(words, '-R', '--repo')
-    if '--help' in words:
+    if '--help' in words or '-h' in words:
         return None
     if words[1:2] == ['api']:
         return from_api(cwd, words)
     if words[1:3] in (['pr', 'create'], ['pr', 'new'], ['stack', 'submit']):
         return request(cwd, option(words, '--base', '-B'), option(words, '--head', '-H'), repo)
     if words[1:3] == ['pr', 'ready'] and '--undo' not in words:
-        found = re.search(r' (?:https://[^/]+/([^/]+/[^/]+)/pull/)?(\d+)$', ' '.join(words))
+        found = next(filter(None, (re.fullmatch(r'(?:https://[^/]+/([^/]+/[^/]+)/pull/)?(\d+)', w) for w in words[3:])), None)
         if not found:
             raise Refusal('PR gate: name the pull request by number, gh pr ready NUMBER, so it can look up the branches.')
         return request(cwd, repo=found[1] or repo, number=found[2])

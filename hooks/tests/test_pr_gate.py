@@ -188,6 +188,15 @@ class TestReview(Base):
         self.commit({'README.md': CODE})
         self.assertIn('found problems', self.reason())
 
+    def test_a_pass_that_a_later_failure_replaced_is_not_built_on(self):
+        self.review()
+        self.review(verdict='fail')
+        failed = self.git('rev-parse', 'HEAD').strip()
+        self.commit({'new.py': CODE + 'fixed = 1\n'})
+        self.simplify()
+        self.review(start=failed)
+        self.assertIn('the range %s..' % self.git('rev-parse', '--short=12', 'main').strip(), self.reason())
+
     def test_other_agents_do_not_count(self):
         self.review(agent='general-purpose')
         self.assertIsNotNone(self.reason())
@@ -224,6 +233,11 @@ class TestSimplify(Base):
     def test_one_run_is_recorded_once(self):
         self.assertEqual(self.simplify().returncode, 0)
         self.assertNotEqual(self.simplify(skill=None).returncode, 0)
+
+    def test_edits_must_be_committed_before_the_run_is_recorded(self):
+        with open(os.path.join(self.repo, 'new.py'), 'a') as f:
+            f.write('tidier = 1\n')
+        self.assertIn('Commit', self.simplify().stderr)
 
     def test_an_empty_summary_is_refused(self):
         self.assertNotEqual(self.simplify(summary=' \n').returncode, 0)
@@ -306,7 +320,7 @@ class TestShellRoutes(Base):
                 self.assertIn('PR gate:', self.reason(command) or '')
 
     def test_commands_that_open_no_pull_request(self):
-        for command in ('gh pr view 5', 'gh pr create --help', 'git commit -m "refuse gh pr create without simplifying"',
+        for command in ('gh pr view 5', 'gh pr create --help', 'gh pr create -h', 'git commit -m "refuse gh pr create without simplifying"',
                         "git commit -m 'refuse `gh pr create`'", "echo it's unbalanced", 'gh api repos/o/r/pulls',
                         'gh api repos/o/r/pulls/5/comments -f body=hi', 'gh api -X GET repos/o/r/pulls -f state=open',
                         'gh pr ready 5 --undo', 'cat <<EOF\ngh pr create\nEOF', 'gh pr list && gh issue create', 'rg "gh pr create" .',
@@ -345,13 +359,16 @@ class TestShellRoutes(Base):
 
     def test_a_draft_marked_ready(self):
         self.git('push', '-q', 'origin', 'feature:refs/pull/5/head')
-        ready = ('gh pr ready 5 -R o/project', 'gh pr -R o/project ready 5', 'gh pr ready https://github.com/o/project/pull/5')
+        ready = ('gh pr ready 5 -R o/project', 'gh pr -R o/project ready 5', 'gh pr ready https://github.com/o/project/pull/5',
+                 'gh pr ready 5 2>&1 | tail -3', 'gh pr ready 5 > /dev/null')
         for command in ready:
             self.assertIn('/simplify', self.reason(command))
         self.both()
         for command in ready:
             self.assertIsNone(self.reason(command))
         self.assertIn('no pull request 6', self.reason('gh pr ready 6'))
+        self.git('checkout', '-q', 'main')
+        self.assertIn("check out the pull request's branch", self.reason('gh pr ready 5'))
 
     def test_the_base_of_a_draft_is_looked_up(self):
         self.git('push', '-q', 'origin', 'feature:refs/pull/5/head', 'feature:main', 'main:release')
@@ -369,7 +386,9 @@ class TestShellRoutes(Base):
         self.commit({'new.py': CODE + 'fixed = 1\n'})
         self.both()
         self.assertIsNone(self.reason())
-        self.assertIn('/simplify', self.reason('gh pr create --head feature --fill'))
+        self.assertIn('Push your commits', self.reason('gh pr create --head feature --fill'))
+        self.push('feature')
+        self.assertIsNone(self.reason('gh pr create --head feature --fill'))
 
     def test_a_push_in_the_same_command_as_a_route_that_uses_the_pushed_branch(self):
         self.git('push', '-q', 'origin', 'feature:refs/pull/5/head')
@@ -406,8 +425,9 @@ class TestMcp(Base):
         self.push('feature')
         self.commit({'new.py': CODE + 'late = 1\n'})
         self.push('feature')
-        self.git('reset', '-q', '--hard', 'HEAD~1')
         self.assertIn('/simplify', self.open())
+        self.git('reset', '-q', '--hard', 'HEAD~1')
+        self.assertIn('is not the one here', self.open())
 
     def test_a_docs_change(self):
         self.git('reset', '-q', '--hard', 'main')
