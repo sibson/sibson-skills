@@ -9,7 +9,7 @@
   "plugins": [
     {
       "name": "sibson-skills",
-      "description": "Skills for writing comments, docstrings and changelog entries that carry their weight",
+      "description": "Skills for comments, issue triage and pull requests, and a gate that has every pull request simplified and reviewed first",
       "source": "./",
       "category": "productivity"
     },
