@@ -132,10 +132,10 @@ def decide(branch, commit, choice, reason):
     if choice not in CHOICES or not reason.strip():
         sys.exit('choice is one of %s, with a reason' % ', '.join(CHOICES))
     cwd = os.getcwd()
-    commit = must(cwd, 'rev-parse', '--verify', commit + '^{commit}')
+    sha = must(cwd, 'rev-parse', '--verify', commit + '^{commit}')
     if choice != 'skipped' and not latest(cwd, branch, 'recommended'):
         sys.exit('No alternative was built for %s; run build first, or decide skipped' % branch)
-    log(cwd, branch, choice=choice, reason=reason, commit=commit)
+    log(cwd, branch, choice=choice, reason=reason, commit=sha)
 
 
 def stats():

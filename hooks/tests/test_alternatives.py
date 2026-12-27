@@ -79,17 +79,20 @@ class TestBuild(Alternatives):
 
 
 class TestDecide(Alternatives):
+    def decide(self, branch, *args):
+        return self.alternatives('decide', branch, branch, *args)
+
     def test_a_choice_needs_a_build_and_a_reason(self):
-        self.assertNotEqual(self.alternatives('decide', 'feature', 'feature', 'original', 'clearer').returncode, 0)
+        self.assertNotEqual(self.decide('feature', 'original', 'clearer').returncode, 0)
         self.build()
-        self.assertNotEqual(self.alternatives('decide', 'feature', 'feature', 'original', ' ').returncode, 0)
-        self.assertEqual(self.alternatives('decide', 'feature', 'feature', 'original', 'clearer').returncode, 0)
+        self.assertNotEqual(self.decide('feature', 'original', ' ').returncode, 0)
+        self.assertEqual(self.decide('feature', 'original', 'clearer').returncode, 0)
 
     def test_stats_set_the_recommendation_against_the_choice(self):
         self.build()
-        self.alternatives('decide', 'feature', 'feature', 'dropped', 'only shorter')
+        self.decide('feature', 'dropped', 'only shorter')
         self.git('branch', 'chore')
-        self.alternatives('decide', 'chore', 'chore', 'skipped', 'generated code')
+        self.decide('chore', 'skipped', 'generated code')
         done = self.alternatives('stats')
         self.assertIn('1 built, 1 skipped, $1.25', done.stdout)
         self.assertRegex(done.stdout, r'alternative +0 +0 +0 +1 +0\n')
