@@ -185,10 +185,11 @@ def change(cwd, base, head, repo, number, pushed):
         end = pushed_tip(cwd, remote, head)
     else:
         end = resolve(cwd, branch if head else 'HEAD')
-    here = resolve(cwd, 'refs/heads/' + branch if head else 'HEAD')
-    if pushed and end != here:
-        raise Refusal('PR gate: the pushed commit, %s, is not the one here, %s. Push your commits, or check out the pull request\'s branch and '
-                      'pull it, in a call of its own. Then try again.' % (end[:12], here[:12] if here else 'which has no branch %s' % branch))
+    if pushed:
+        here = resolve(cwd, 'refs/heads/' + branch if head else 'HEAD')
+        if end != here:
+            raise Refusal('PR gate: the pushed commit, %s, is not the one here, %s. Push your commits, or check out the pull request\'s branch and '
+                          'pull it, in a call of its own. Then try again.' % (end[:12], here[:12] if here else 'which has no branch %s' % branch))
     base = base or git(cwd, 'config', 'branch.%s.gh-merge-base' % branch)
     base = base or (git(cwd, 'symbolic-ref', '--short', 'refs/remotes/%s/HEAD' % remote) or remote + '/main').split('/', 1)[1]
     tip = resolve(cwd, 'refs/remotes/%s/%s' % (remote, base)) or resolve(cwd, base)
@@ -211,11 +212,15 @@ def records(cwd, *kinds):
     return [e for e in reversed(load(records_path(cwd))) if e['kind'] in kinds]
 
 
-def passes(cwd, kind):
+def latest(cwd, kind):
     newest = {}
     for e in records(cwd, kind):
         newest.setdefault((e['start'], e['end']), e['verdict'])
-    return [span for span, verdict in newest.items() if verdict == 'pass']
+    return newest
+
+
+def passes(cwd, kind):
+    return [span for span, verdict in latest(cwd, kind).items() if verdict == 'pass']
 
 
 def record(cwd, kind, start, end, verdict, **fields):
@@ -232,7 +237,7 @@ def same_change(c, start, end):
 
 
 def verdict(c, kind):
-    return next((e['verdict'] for e in records(c['cwd'], kind)[:RECENT] if same_change(c, e['start'], e['end'])), None)
+    return next((v for (start, end), v in list(latest(c['cwd'], kind).items())[:RECENT] if same_change(c, start, end)), None)
 
 
 def earlier(c, kind):
@@ -243,7 +248,7 @@ def earlier(c, kind):
 
 
 def uncommitted(c):
-    return must(c['cwd'], 'status', '--porcelain', '--untracked-files=no', '--', *c['code'])
+    return bool(must(c['cwd'], 'status', '--porcelain', '--untracked-files=no', '--', *c['code']))
 
 
 def refusal(wanted, model):

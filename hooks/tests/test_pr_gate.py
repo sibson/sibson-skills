@@ -320,7 +320,8 @@ class TestShellRoutes(Base):
                 self.assertIn('PR gate:', self.reason(command) or '')
 
     def test_commands_that_open_no_pull_request(self):
-        for command in ('gh pr view 5', 'gh pr create --help', 'gh pr create -h', 'git commit -m "refuse gh pr create without simplifying"',
+        for command in ('gh pr view 5', 'gh pr create --help', 'gh pr create -h',
+                        'git commit -m "refuse gh pr create without simplifying"',
                         "git commit -m 'refuse `gh pr create`'", "echo it's unbalanced", 'gh api repos/o/r/pulls',
                         'gh api repos/o/r/pulls/5/comments -f body=hi', 'gh api -X GET repos/o/r/pulls -f state=open',
                         'gh pr ready 5 --undo', 'cat <<EOF\ngh pr create\nEOF', 'gh pr list && gh issue create', 'rg "gh pr create" .',
