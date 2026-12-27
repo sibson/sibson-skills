@@ -12,7 +12,7 @@ import time
 
 import alternatives
 from alternatives import claude, git
-from pr_routes import Refusal, from_mcp, from_shell, parse, request
+from pr_routes import Refusal, from_mcp, from_shell, option, request
 
 CONFIG = '.claude/pr-gate.json'
 DEFAULTS = dict(simplify=True, review=True, alternative_min_lines=10, exempt=[], review_guide=None)
@@ -22,7 +22,6 @@ TESTS = ['**/test/**', '**/tests/**', '**/test_*', '**/*_test.*', '**/*.test.*',
 REVIEWER = 'sibson-skills:pr-reviewer'
 TIME_LIMIT = 45
 DAY = 24 * 60 * 60
-OPTIONS = {'B': 'base', 'H': 'head', 'R': 'repo'}
 
 BUILD = '''This pull request adds %(added)d source lines, and no alternative to its design has been built. That comes before /simplify.
 
@@ -169,7 +168,9 @@ def base_of(cwd, repo, number):
         return None
     done = subprocess.run(['gh', 'api', 'repos/%s/pulls/%s' % (repo, number), '--jq', '.base.ref'], cwd=cwd, capture_output=True, text=True,
                           timeout=15)
-    return done.stdout.strip() if done.returncode == 0 else None
+    if done.returncode:
+        raise Refusal('PR gate: cannot look up the base of pull request %s: %s' % (number, done.stderr.strip()))
+    return done.stdout.strip()
 
 
 def change(cwd, base, head, repo, number, pushed):
@@ -388,8 +389,7 @@ def run(start, end):
 
 
 def here(options):
-    flags = parse(options, OPTIONS)[1]
-    return request(os.getcwd(), *(flags.get(name, [None])[-1] for name in ('base', 'head', 'repo')))
+    return request(os.getcwd(), *(option(options, name) for name in ('--base', '--head', '--repo')))
 
 
 def done(summary, *options):

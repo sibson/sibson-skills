@@ -54,26 +54,32 @@ that sets out to forge the record file.
 ### Routes
 
 - **Bash:** `gh pr create`, `gh pr new`, `gh pr ready`, `gh stack submit` and
-  `gh api …/pulls`, also inside `bash -c`, `eval`, substitutions, heredocs fed to
-  a shell, and wrappers such as `env` and `timeout`. `hooks/shell_commands.py`
-  reads the command, so the same words in a commit message do not count.
-- **Refused outright,** because the branches cannot be read from them: GraphQL
-  mutations, `curl`, `hub pull-request`, and branch names held in a variable.
+  `gh api …/pulls`, on their own or joined with `&&`, `;`, a pipe or `$(…)`.
 - **MCP:** `create_pull_request` on any server, and `update_pull_request` when it
   sets `draft` to false.
+
+`hooks/pr_routes.py` splits the command with `shlex`. When it cannot read a
+command that contains `gh pr create`, or a branch name is held in a variable, it
+refuses and asks for the plain form.
+
+**The gate is there for steps that get skipped or forgotten, not for an agent
+that tries to get past it.** Commands that disguise the call, such as `eval`,
+`bash -c`, `curl`, a GraphQL mutation or odd quoting, are deliberately not
+handled. A script file would get past any such check, so covering more of them
+adds code without adding protection.
 
 `gh pr create` pushes the local branch, so the gate checks that, and refuses
 uncommitted code. Every other route, and `gh pr create --head`, uses what is
 already pushed, so the gate checks the commit on the remote. A command that
 changes or pushes the branch first is refused where that would change the answer.
-A pull request named by number is read from `refs/pull/N/head`. Its base comes
-from `gh api`. Without `gh` the gate compares it with the branch's
-`gh-merge-base` setting or the default branch, since refusing would leave a
-session that has only MCP no way to mark a draft ready. That can be the wrong
-base for a backport.
 
-Not covered: a script file that opens the pull request, a script piped to a
-shell with `echo`, the Create PR button in the web interface, and commits pushed
+A pull request named by number is read from `refs/pull/N/head`. Its base comes
+from `gh api`, and a failed lookup is refused. Without `gh`, the gate uses the
+branch's `gh-merge-base` setting or the default branch, since refusing would
+leave a session that has only MCP no way to mark a draft ready. That can be the
+wrong base for a backport.
+
+Also not covered: the Create PR button in the web interface, and commits pushed
 after the pull request is open. Only a required check on GitHub can cover those.
 
 ### Configuration
@@ -97,6 +103,9 @@ or times out.
 
 ## Rejected
 
+- **Reading the whole shell language.** The first version had its own parser for
+  quoting, heredocs, `eval` and wrappers. Each review found more commands it
+  misread, most of them ones an agent would not write by accident.
 - **Depending on the superpowers plugin** for the review. It is in another
   marketplace, and a plugin whose dependency is missing does not load, which
   would take the gate down with it.

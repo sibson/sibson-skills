@@ -29,7 +29,7 @@ class Base(unittest.TestCase):
         self.env = dict(ENV, ALTERNATIVES_LOG=self.log, CLAUDE_CONFIG_DIR=os.path.join(self.top, 'config'), PATH=self.bin + os.pathsep + ENV['PATH'])
         os.mkdir(self.repo)
         self.bare('o')
-        self.executable('gh', 'sys.exit("not signed in")')
+        self.executable('gh', 'print("main")')
         self.git('init', '-q', '-b', 'main')
         self.git('remote', 'add', 'origin', os.path.join(self.top, 'o', 'project.git'))
         self.commit({'app.py': 'start = 1\n'})
@@ -288,42 +288,28 @@ class TestShellRoutes(Base):
     def test_commands_that_open_a_pull_request(self):
         for command in (
                 'gh pr create --fill', 'git push -u origin feature && gh pr create --fill', 'git push\ngh pr new --fill',
-                'URL="$(gh pr create --fill)"', 'X=`gh pr create --fill`', 'X=$(gh pr create --fill)', '"$(echo "$(gh pr create)")"',
-                'PR_LONG=1 gh -R o/project pr create --fill', 'gh --repo=o/project pr create', 'gh stack submit', 'bash -c "gh pr create --fill"',
-                "bash -lc 'cd . && gh pr create --fill'", 'eval "gh pr create --fill"', 'env A=1 gh pr create', 'command gh pr create',
-                '/opt/homebrew/bin/gh pr create', 'timeout -s KILL 60 gh pr create', 'if true; then gh pr create; fi',
-                'gh pr create --body "$(cat <<\'EOF\'\nit\'s\nEOF\n)"', 'bash <<EOF\ngh pr create\nEOF', 'gh pr create 2>&1 | tail -1',
-                'gh \\\n pr create', 'gh api repos/o/project/pulls -f title=t -f head=feature -f base=main',
-                'gh api repos/$REPO/pulls -f title=t -f head=feature -f base=main', 'gh api "$URL" -f head=feature -f base=main',
-                'gh api repos/${GITHUB_REPOSITORY}/pulls -ftitle=t -fhead=feature -fbase=main',
-                'gh api repos/$(gh repo view -q .x)/pulls -f head=feature -f base=main',
-                'gh api -X GET repos/o/project/pulls -X POST -f head=other -f head=feature -f base=main',
-                'gh pr -R o/project create --fill', 'gh pr --repo o/project new', 'gh pr create -t -h -b x', 'gh pr create -dH feature',
-                'gh pr create --base nowhere --base main', 'gh pr ready', 'gh pr ready --undo=false', 'gh pr create --help=false',
-                "eval $'true\\ngh pr create'", 'gh pr ready feature',
-                "cat <<'EOF' | bash\ngh pr create\nEOF", 'bash <<< "gh pr create"', 'gh pr create>log', '2>/dev/null gh pr create',
-                'function f { gh pr create; }; f', 'cat <<EOF\na "quoted" $(gh pr create)\nEOF', 'cat <(gh pr create)',
-                'gh api -X POST /repos/{owner}/{repo}/pulls -f head=o:feature -f base=main'):
+                'X=`gh pr create --fill`', 'X=$(gh pr create --fill)', 'PR_LONG=1 gh -R o/project pr create --fill',
+                'gh pr -R o/project create', 'gh stack submit', 'gh pr create --title "" --base main', 'gh pr create 2>&1 | tail -1',
+                'gh pr create --body "$(cat <<\'EOF\'\nit\'s "fine"\nEOF\n)"', 'gh \\\n pr create',
+                'gh api repos/o/project/pulls -f title=t -f head=feature -f base=main',
+                'gh api -X POST /repos/{owner}/{repo}/pulls -f head=o:feature -f base=main',
+                'gh api "repos/$REPO/pulls" -f head=feature -f base=main'):
             with self.subTest(command):
                 self.assertIn('/simplify has not been over', self.reason(command) or '')
 
-    def test_routes_it_cannot_check_are_refused(self):
-        for command in ('gh api graphql -f query="mutation{createPullRequest(input:{})}"', 'gh api repos/o/r/pulls -f title=t',
-                        'gh api graphql --input missing.json', "gh api graphql -F query=@- <<'EOF'\nmutation{createPullRequest}\nEOF",
-                        'curl -X POST -d @b https://api.github.com/repos/$REPO/pulls', 'curl -sXPOST https://api.github.com/repos/o/r/pulls',
-                        'gh pr create --head "$(git branch --show-current)"', 'gh pr $VERB', 'gh pr create -R o/elsewhere',
-                        'gh api repos/o/project/pulls -f head=stranger:feature -f base=main',
-                        'gh api repos/o/r/pulls --input missing.json', 'curl -d @b https://api.github.com/repos/o/r/pulls',
-                        'hub pull-request', "gh pr create --title 'it", "$'\\x67h' pr create; gh pr create"):
+    def test_commands_it_cannot_check_are_refused(self):
+        for command in ('URL="$(gh pr create --fill)"', "gh pr create --title 'it", 'gh pr create --head "$(git branch --show-current)"',
+                        'gh api repos/o/r/pulls -f title=t', 'gh api repos/o/r/pulls --input body.json', 'gh pr ready',
+                        'gh pr create -R o/elsewhere', 'gh api repos/o/project/pulls -f head=stranger:feature -f base=main'):
             with self.subTest(command):
                 self.assertIn('PR gate:', self.reason(command) or '')
 
     def test_commands_that_open_no_pull_request(self):
         for command in ('gh pr view 5', 'gh pr create --help', 'git commit -m "refuse gh pr create without simplifying"',
-                        "git commit -m 'refuse `gh pr create` and $(gh pr create)'", "echo it's unbalanced", 'gh api repos/o/r/pulls',
-                        'gh api repos/o/r/pulls/5/comments -f body=hi', 'curl https://api.github.com/repos/o/r/pulls', 'gh pr ready 5 --undo', "git commit -m $'don\\'t run gh pr create here'",
-                        'gh api graphql -f query="{viewer{login}}"', 'gh api -X GET repos/o/r/pulls -f state=open',
-                        'cat <<EOF\ngh pr create\nEOF', 'echo hi # gh pr create', 'gh pr list && gh issue create', 'rg "gh pr create" .'):
+                        "git commit -m 'refuse `gh pr create`'", "echo it's unbalanced", 'gh api repos/o/r/pulls',
+                        'gh api repos/o/r/pulls/5/comments -f body=hi', 'gh api -X GET repos/o/r/pulls -f state=open',
+                        'gh pr ready 5 --undo', 'cat <<EOF\ngh pr create\nEOF', 'gh pr list && gh issue create', 'rg "gh pr create" .',
+                        'git commit -m "$(cat <<\'EOF\'\nRefuse\ngh pr create\nEOF\n)"'):
             with self.subTest(command):
                 self.assertIsNone(self.reason(command))
 
@@ -366,15 +352,13 @@ class TestShellRoutes(Base):
             self.assertIsNone(self.reason(command))
         self.assertIn('no pull request 6', self.reason('gh pr ready 6'))
 
-    def test_a_branch_whose_name_starts_with_a_number(self):
-        self.git('push', '-q', 'origin', 'main:refs/pull/5/head', 'feature:5-fix')
-        self.assertIn('/simplify', self.reason('gh pr ready 5-fix'))
-
     def test_the_base_of_a_draft_is_looked_up(self):
         self.git('push', '-q', 'origin', 'feature:refs/pull/5/head', 'feature:main', 'main:release')
         self.git('fetch', '-q')
         self.executable('gh', 'print("release" if sys.argv[1:3] == ["api", "repos/o/project/pulls/5"] else sys.exit(1))')
         self.assertIn('/simplify', self.reason('gh pr ready 5'))
+        self.executable('gh', 'sys.exit("HTTP 404")')
+        self.assertIn('HTTP 404', self.reason('gh pr ready 5'))
 
     def test_a_number_needs_the_very_repository(self):
         self.git('push', '-q', 'origin', 'main:refs/pull/5/head')
@@ -387,8 +371,9 @@ class TestShellRoutes(Base):
         self.assertIn('/simplify', self.reason('gh pr create --head feature --fill'))
 
     def test_a_push_in_the_same_command_as_a_route_that_uses_the_pushed_branch(self):
+        self.git('push', '-q', 'origin', 'feature:refs/pull/5/head')
         self.both()
-        for command in ('gh pr ready', 'gh api repos/o/project/pulls -f head=feature -f base=main', 'gh pr create --head feature'):
+        for command in ('gh pr ready 5', 'gh api repos/o/project/pulls -f head=feature -f base=main', 'gh pr create --head feature'):
             self.assertIsNone(self.reason(command))
             self.assertIn('before it opens', self.reason('git push && ' + command))
 
@@ -543,7 +528,7 @@ class TestCrash(Base):
     def test_a_crash_blocks_a_pull_request_and_says_why(self):
         hooks = self.broken()
         mcp = dict(self.event(''), tool_name='mcp__github__create_pull_request')
-        for event in (self.event(OPEN), self.event('bash -c "gh pr create"'), self.event('ls\ngh -R "o/r" pr create'), self.event('gh api repos/o/r/pulls -f a=b'), mcp):
+        for event in (self.event(OPEN), self.event('ls\ngh -R o/r pr create'), self.event('gh api repos/o/r/pulls -f a=b'), mcp):
             done = self.shell(event, hooks)
             self.assertEqual(done.returncode, 2)
             self.assertIn('RuntimeError: it broke', done.stderr)
