@@ -55,13 +55,13 @@ def simple_commands(command, cwd):
                 folders.pop()
 
 
-def request(cwd, base=None, head=None, repo=None, number=None, local=False):
+def request(cwd, base=None, head=None, repo=None, number=None):
     for name in (base, head):
         if name and '$' in name:
             raise Refusal('PR gate: it cannot tell what %s stands for. Write the branch names out.' % name)
     if repo and re.search(r'[${}]', repo):
         repo = None
-    return dict(cwd=cwd, base=base, head=head, repo=repo, number=number, pushed=not local and bool(head or number))
+    return dict(cwd=cwd, base=base, head=head, repo=repo, number=number, pushed=bool(head or number))
 
 
 def from_api(cwd, words):

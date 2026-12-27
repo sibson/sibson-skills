@@ -64,13 +64,16 @@ refuses and asks for the plain form.
 **The gate is there for steps that get skipped or forgotten, not for an agent
 that tries to get past it.** Commands that disguise the call, such as `eval`,
 `bash -c`, `curl`, a GraphQL mutation or odd quoting, are deliberately not
-handled, nor are attached flags (`-fhead=x`) or a call inside `if … then`. A script file would get past any such check, so covering more of them
-adds code without adding protection.
+handled, nor are attached flags (`-fhead=x`) or a call inside `if … then`. A
+script file would get past any such check, so covering more of them adds code
+without adding protection.
 
 `gh pr create` pushes the local branch, so the gate checks that, and refuses
 uncommitted changes to tracked code. The reviewer looks for a forgotten new file.
 Every other route, and `gh pr create --head`, uses what is already pushed, so the
-gate refuses when that is not the commit checked out or on the named branch.
+gate checks that commit. If it still needs checks and is not the commit checked
+out, the gate says to push or to go to its checkout, because `done` records the
+commit checked out.
 A command that changes or pushes the branch first is refused where that would
 change the answer.
 

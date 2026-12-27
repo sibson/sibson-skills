@@ -38,6 +38,8 @@ BUILD = '''This pull request adds %(added)d source lines, and no alternative to 
 
 Then re-run this. It will ask for /simplify next.'''
 
+ELSEWHERE = '''PR gate: this would open %(end)s, which still needs checks and is not the commit checked out in %(cwd)s. If you have commits that are not pushed, push them. Otherwise cd to the checkout that has that commit, or check it out, in a call of its own. Then try again.'''
+
 SIMPLIFY = '''This pull request changes code that /simplify has not been over.%(stale)s
 
 1. Commit your work. From %(cwd)s (if you are elsewhere, cd there first in a call of its own), invoke the simplify skill with the Skill tool on this change: git diff %(start)s %(end)s
@@ -175,21 +177,16 @@ def change(cwd, base, head, repo, number, pushed):
         raise Refusal('PR gate: cannot tell which repository this pull request is for. cd to a plain path inside its checkout, in a call of its own.')
     remote = remote_for(cwd, repo, exact=number)
     current = git(cwd, 'branch', '--show-current')
-    branch = (head or '').split(':')[-1] or current
     if number:
         end = remote_tip(cwd, remote, 'refs/pull/%s/head' % number, '%s has no pull request %s.' % (remote, number))
-        named = must(cwd, 'for-each-ref', '--points-at', end, '--format=%(refname:short)', 'refs/heads').decode().split()
-        branch = current if current in named else ''.join(named[:1])
         base = base or base_of(cwd, '/'.join(remotes(cwd).get(remote, [])), number)
     elif pushed:
         end = pushed_tip(cwd, remote, head)
     else:
-        end = resolve(cwd, branch if head else 'HEAD')
-    if pushed:
-        here = resolve(cwd, 'refs/heads/' + branch if head else 'HEAD')
-        if end != here:
-            raise Refusal('PR gate: the pushed commit, %s, is not the one here, %s. Push your commits, or check out the pull request\'s branch and '
-                          'pull it, in a call of its own. Then try again.' % (end[:12], here[:12] if here else 'which has no branch %s' % branch))
+        end = resolve(cwd, 'HEAD')
+    here = must(cwd, 'for-each-ref', '--points-at', end, '--format=%(refname:short)', 'refs/heads').decode().split() if end else []
+    branches = [b for b in (current if current in here else '', (head or '').split(':')[-1], *here) if b]
+    branch = branches[0] if branches else current
     base = base or git(cwd, 'config', 'branch.%s.gh-merge-base' % branch)
     base = base or (git(cwd, 'symbolic-ref', '--short', 'refs/remotes/%s/HEAD' % remote) or remote + '/main').split('/', 1)[1]
     tip = resolve(cwd, 'refs/remotes/%s/%s' % (remote, base)) or resolve(cwd, base)
@@ -199,8 +196,8 @@ def change(cwd, base, head, repo, number, pushed):
     config = load_config(cwd, tip, end)
     code = excluded(DOCS + config['exempt'])
     counts = must(cwd, 'diff', '--numstat', start, end, '--', *excluded(DOCS + TESTS + config['exempt'])).decode(errors='replace')
-    options = ''.join(' --%s %s' % (k, shlex.quote(v)) for k, v in (('base', base), ('head', head), ('repo', repo)) if v)
-    return dict(cwd=cwd, tip=tip, start=start, end=end, config=config, code=code, options=options, branch=branch or end[:12],
+    options = ''.join(' --%s %s' % (k, shlex.quote(v)) for k, v in (('base', base), ('repo', repo)) if v)
+    return dict(cwd=cwd, tip=tip, start=start, end=end, config=config, code=code, options=options, branches=branches or [end[:12]],
                 added=sum(int(n) for n in re.findall(r'^(\d+)\t', counts, re.M)), patch=fingerprint(cwd, start, end, code))
 
 
@@ -231,13 +228,14 @@ def record(cwd, kind, start, end, verdict, **fields):
 
 def same_change(c, start, end):
     try:
-        return (start, end) == (c['start'], c['end']) or fingerprint(c['cwd'], start, end, c['code']) == c['patch']
+        return fingerprint(c['cwd'], start, end, c['code']) == c['patch']
     except RuntimeError:
         return False
 
 
 def verdict(c, kind):
-    return next((v for (start, end), v in list(latest(c['cwd'], kind).items())[:RECENT] if same_change(c, start, end)), None)
+    newest = latest(c['cwd'], kind)
+    return newest.get((c['start'], c['end'])) or next((v for span, v in list(newest.items())[:RECENT] if same_change(c, *span)), None)
 
 
 def earlier(c, kind):
@@ -253,15 +251,20 @@ def uncommitted(c):
 
 def refusal(wanted, model):
     c = change(**wanted)
-    config = c['config']
     if not (wanted['head'] or wanted['number']) and uncommitted(c):
         return 'PR gate: there are uncommitted changes to code, which no check has seen. Commit or undo them, then re-run this.'
-    if not c['patch']:
-        return None
+    reason = c['patch'] and needed(c, model)
+    if reason and c['end'] != resolve(c['cwd'], 'HEAD'):
+        return ELSEWHERE % dict(end=c['end'][:12], cwd=c['cwd'])
+    return reason or None
+
+
+def needed(c, model):
+    config = c['config']
     minimum = config['alternative_min_lines']
-    if minimum and c['added'] >= minimum and not alternatives.latest(c['cwd'], c['branch'], 'choice'):
+    if minimum and c['added'] >= minimum and not any(alternatives.latest(c['cwd'], b, 'choice') for b in c['branches']):
         return BUILD % dict(added=c['added'], cwd=c['cwd'], script=shlex.quote(alternatives.__file__), start=c['start'][:12],
-                            end=c['end'][:12], branch=shlex.quote(c['branch']), model=shlex.quote(model))
+                            end=c['end'][:12], branch=shlex.quote(c['branches'][0]), model=shlex.quote(model))
     if config['simplify'] and verdict(c, 'simplify') != 'pass':
         before = earlier(c, 'simplify')
         return SIMPLIFY % dict(
@@ -370,7 +373,7 @@ def run(start, end):
 
 
 def here(options):
-    return request(os.getcwd(), *(option(options, name) for name in ('--base', '--head', '--repo')), local=True)
+    return request(os.getcwd(), base=option(options, '--base'), repo=option(options, '--repo'))
 
 
 def done(summary, *options):
@@ -403,6 +406,6 @@ if __name__ == '__main__':
         elif sys.argv[1] == 'done' and len(sys.argv) > 2:
             done(*sys.argv[2:])
         else:
-            sys.exit('usage: pr_gate.py check [OPTIONS] | run START END | done SUMMARY [OPTIONS]\noptions: --base BRANCH --head BRANCH --repo OWNER/REPO')
+            sys.exit('usage: pr_gate.py check [OPTIONS] | run START END | done SUMMARY [OPTIONS]\noptions: --base BRANCH --repo OWNER/REPO')
     except Refusal as refused:
         sys.exit(str(refused))

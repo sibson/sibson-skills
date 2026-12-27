@@ -93,13 +93,13 @@ class Base(unittest.TestCase):
     def reason(self, command=OPEN, **fields):
         return self.tool('Bash', {'command': command}, **fields)
 
-    def simplify(self, *args, summary='Nothing to change.\n', skill='simplify', **fields):
+    def simplify(self, *args, summary='Nothing to change.\n', skill='simplify', folder=None, **fields):
         if skill:
             self.send('PostToolUse', tool_name='Skill', tool_input={'skill': skill}, **fields)
         path = os.path.join(self.top, 'summary.md')
         with open(path, 'w') as f:
             f.write(summary)
-        return subprocess.run([sys.executable, GATE, 'done', path, *args], cwd=self.repo, env=self.env, capture_output=True, text=True)
+        return subprocess.run([sys.executable, GATE, 'done', path, *args], cwd=folder or self.repo, env=self.env, capture_output=True, text=True)
 
     def review(self, start='main', end='HEAD', verdict='pass', message=None, agent='sibson-skills:pr-reviewer', **fields):
         start, end = (self.git('rev-parse', name).strip() for name in (start, end))
@@ -107,9 +107,9 @@ class Base(unittest.TestCase):
             message = 'No problems.\n\nREVIEWED %s %s..%s\nVERDICT: %s' % (self.repo, start[:12], end, verdict)
         return self.send('SubagentStop', agent_type=agent, last_assistant_message=message, **fields)
 
-    def both(self):
-        self.assertEqual(self.simplify().returncode, 0)
-        self.assertIsNone(self.review())
+    def both(self, end='HEAD', cwd=None):
+        self.assertEqual(self.simplify(folder=cwd, cwd=cwd or self.repo).returncode, 0)
+        self.assertIsNone(self.review(end=end))
 
 
 class TestOrder(Base):
@@ -340,7 +340,7 @@ class TestShellRoutes(Base):
 
     def test_a_branch_named_with_head(self):
         self.git('checkout', '-q', 'main')
-        self.assertIn('/simplify', self.reason('gh pr create --head o:feature --fill'))
+        self.assertIn('needs checks', self.reason('gh pr create --head o:feature --fill'))
 
     def test_a_base_it_cannot_find(self):
         self.assertIn('nowhere', self.reason('gh pr create --base nowhere --fill'))
@@ -369,7 +369,28 @@ class TestShellRoutes(Base):
             self.assertIsNone(self.reason(command))
         self.assertIn('no pull request 6', self.reason('gh pr ready 6'))
         self.git('checkout', '-q', 'main')
-        self.assertIn("check out the pull request's branch", self.reason('gh pr ready 5'))
+        self.assertIsNone(self.reason('gh pr ready 5'))
+
+    def test_a_pushed_commit_that_is_not_checked_out(self):
+        self.git('push', '-q', 'origin', 'feature:refs/pull/5/head')
+        self.git('checkout', '-q', 'main')
+        for command in ('gh pr ready 5', 'gh pr create --head feature'):
+            self.assertIn('cd to the checkout', self.reason(command))
+        other = os.path.join(self.top, 'other')
+        self.git('worktree', 'add', '-q', other, 'feature')
+        self.assertIn('/simplify', self.reason('gh pr ready 5', cwd=other))
+        self.both(end='feature', cwd=other)
+        for command in ('gh pr ready 5', 'gh pr create --head feature'):
+            self.assertIsNone(self.reason(command))
+
+    def test_a_branch_pushed_under_another_name(self):
+        self.git('push', '-q', 'origin', 'feature:remote-name')
+        for command in ('gh pr create --head remote-name', 'gh pr create --head o:remote-name'):
+            self.assertIn('/simplify', self.reason(command))
+        self.git('checkout', '-q', '--detach')
+        self.assertIn('/simplify', self.reason('gh pr create --head feature'))
+        self.both()
+        self.assertIsNone(self.reason('gh pr create --head remote-name'))
 
     def test_the_base_of_a_draft_is_looked_up(self):
         self.git('push', '-q', 'origin', 'feature:refs/pull/5/head', 'feature:main', 'main:release')
@@ -387,7 +408,7 @@ class TestShellRoutes(Base):
         self.commit({'new.py': CODE + 'fixed = 1\n'})
         self.both()
         self.assertIsNone(self.reason())
-        self.assertIn('Push your commits', self.reason('gh pr create --head feature --fill'))
+        self.assertIn('not pushed, push them', self.reason('gh pr create --head feature --fill'))
         self.push('feature')
         self.assertIsNone(self.reason('gh pr create --head feature --fill'))
 
@@ -428,7 +449,7 @@ class TestMcp(Base):
         self.push('feature')
         self.assertIn('/simplify', self.open())
         self.git('reset', '-q', '--hard', 'HEAD~1')
-        self.assertIn('is not the one here', self.open())
+        self.assertIn('not pushed, push them', self.open())
 
     def test_a_docs_change(self):
         self.git('reset', '-q', '--hard', 'main')
