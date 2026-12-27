@@ -400,7 +400,7 @@ class TestShellRoutes(Base):
         for command in ('gh pr create --head remote-name', 'gh pr create --head o:remote-name'):
             self.assertIn('/simplify', self.reason(command))
         self.git('checkout', '-q', '--detach')
-        self.assertIn('/simplify', self.reason('gh pr create --head remote-name'))
+        self.assertIn('/simplify', self.reason('gh pr create --head feature'))
         self.both()
         self.assertIsNone(self.reason('gh pr create --head remote-name'))
 

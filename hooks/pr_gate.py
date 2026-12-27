@@ -177,14 +177,15 @@ def change(cwd, base, head, repo, number):
         raise Refusal('PR gate: cannot tell which repository this pull request is for. cd to a plain path inside its checkout, in a call of its own.')
     remote = remote_for(cwd, repo, exact=number)
     current = git(cwd, 'branch', '--show-current')
+    here = resolve(cwd, 'HEAD')
     if number:
         end = remote_tip(cwd, remote, 'refs/pull/%s/head' % number, '%s has no pull request %s.' % (remote, number))
         base = base or base_of(cwd, '/'.join(remotes(cwd).get(remote, [])), number)
     elif head:
         end = pushed_tip(cwd, remote, head)
     else:
-        end = resolve(cwd, 'HEAD')
-    branch = (head or '').split(':')[-1] or (current if end == resolve(cwd, 'HEAD') else '')
+        end = here
+    branch = (head or '').split(':')[-1] or (current if end == here else '')
     base = base or git(cwd, 'config', 'branch.%s.gh-merge-base' % branch)
     base = base or (git(cwd, 'symbolic-ref', '--short', 'refs/remotes/%s/HEAD' % remote) or remote + '/main').split('/', 1)[1]
     tip = resolve(cwd, 'refs/remotes/%s/%s' % (remote, base)) or resolve(cwd, base)

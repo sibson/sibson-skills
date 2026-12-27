@@ -44,8 +44,9 @@ git directory, so worktrees share it. The gate compares a hash of that range's
 code diff with the hash of the pull request's. Line numbers are left out, so
 docs commits and a clean rebase keep the record; any change to code does not.
 A range that starts where a pass ended is also recorded joined to it, so after a
-pass only the later commits need another. The newest record of a change decides. Beyond the 50
-newest ranges only an exact match counts, which keeps the check quick.
+pass only the later commits need another. The newest record of a change decides.
+Beyond the 50 newest ranges only an exact match counts, which keeps the check
+quick.
 
 `done` needs a start of `/simplify` in the same worktree since the last `done`. A
 session above the checkout has to `cd` into it first.
