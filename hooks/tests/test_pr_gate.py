@@ -383,6 +383,13 @@ class TestShellRoutes(Base):
         for command in ('gh pr ready 5', 'gh pr create --head feature'):
             self.assertIsNone(self.reason(command))
 
+    def test_the_base_set_for_the_named_branch_is_used(self):
+        self.git('push', '-q', 'origin', 'feature:remote-name', 'feature:release')
+        self.git('fetch', '-q')
+        self.git('config', 'branch.feature.gh-merge-base', 'release')
+        self.assertIsNone(self.reason('gh pr create'))
+        self.assertIn('/simplify', self.reason('gh pr create --head remote-name'))
+
     def test_a_branch_pushed_under_another_name(self):
         self.git('push', '-q', 'origin', 'feature:remote-name')
         for command in ('gh pr create --head remote-name', 'gh pr create --head o:remote-name'):

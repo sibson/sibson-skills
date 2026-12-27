@@ -172,7 +172,7 @@ def base_of(cwd, repo, number):
     return done.stdout.strip()
 
 
-def change(cwd, base, head, repo, number, pushed):
+def change(cwd, base, head, repo, number):
     if not in_repo(cwd):
         raise Refusal('PR gate: cannot tell which repository this pull request is for. cd to a plain path inside its checkout, in a call of its own.')
     remote = remote_for(cwd, repo, exact=number)
@@ -180,13 +180,14 @@ def change(cwd, base, head, repo, number, pushed):
     if number:
         end = remote_tip(cwd, remote, 'refs/pull/%s/head' % number, '%s has no pull request %s.' % (remote, number))
         base = base or base_of(cwd, '/'.join(remotes(cwd).get(remote, [])), number)
-    elif pushed:
+    elif head:
         end = pushed_tip(cwd, remote, head)
     else:
         end = resolve(cwd, 'HEAD')
-    here = must(cwd, 'for-each-ref', '--points-at', end, '--format=%(refname:short)', 'refs/heads').decode().split() if end else []
-    branches = [b for b in (current if current in here else '', (head or '').split(':')[-1], *here) if b]
-    branch = branches[0] if branches else current
+    heads = must(cwd, 'for-each-ref', '--points-at', end, '--format=%(refname:short)', 'refs/heads').decode().split() if end else []
+    named = (head or '').split(':')[-1]
+    branches = [b for b in (current if current in heads else '', named, *heads) if b]
+    branch = named or (branches or [current])[0]
     base = base or git(cwd, 'config', 'branch.%s.gh-merge-base' % branch)
     base = base or (git(cwd, 'symbolic-ref', '--short', 'refs/remotes/%s/HEAD' % remote) or remote + '/main').split('/', 1)[1]
     tip = resolve(cwd, 'refs/remotes/%s/%s' % (remote, base)) or resolve(cwd, base)
@@ -235,7 +236,8 @@ def same_change(c, start, end):
 
 def verdict(c, kind):
     newest = latest(c['cwd'], kind)
-    return newest.get((c['start'], c['end'])) or next((v for span, v in list(newest.items())[:RECENT] if same_change(c, *span)), None)
+    recent = (v for span, v in list(newest.items())[:RECENT] if same_change(c, *span))
+    return next(recent, None) or newest.get((c['start'], c['end']))
 
 
 def earlier(c, kind):
@@ -253,10 +255,12 @@ def refusal(wanted, model):
     c = change(**wanted)
     if not (wanted['head'] or wanted['number']) and uncommitted(c):
         return 'PR gate: there are uncommitted changes to code, which no check has seen. Commit or undo them, then re-run this.'
-    reason = c['patch'] and needed(c, model)
+    if not c['patch']:
+        return None
+    reason = needed(c, model)
     if reason and c['end'] != resolve(c['cwd'], 'HEAD'):
         return ELSEWHERE % dict(end=c['end'][:12], cwd=c['cwd'])
-    return reason or None
+    return reason
 
 
 def needed(c, model):

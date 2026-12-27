@@ -61,7 +61,7 @@ def request(cwd, base=None, head=None, repo=None, number=None):
             raise Refusal('PR gate: it cannot tell what %s stands for. Write the branch names out.' % name)
     if repo and re.search(r'[${}]', repo):
         repo = None
-    return dict(cwd=cwd, base=base, head=head, repo=repo, number=number, pushed=bool(head or number))
+    return dict(cwd=cwd, base=base, head=head, repo=repo, number=number)
 
 
 def from_api(cwd, words):
@@ -105,7 +105,7 @@ def from_shell(command, cwd):
             moved, pushed = moved or verb in MOVES_HEAD, pushed or verb == 'push'
         wanted = from_gh(folder, words) if words[0] == 'gh' else None
         if wanted:
-            if moved or pushed and wanted['pushed']:
+            if moved or pushed and (wanted['head'] or wanted['number']):
                 raise Refusal('PR gate: this command changes the branch before it opens the pull request, so what it opens cannot be '
                               'checked yet. Run the git part first, then open the pull request in a call of its own.')
             yield wanted
