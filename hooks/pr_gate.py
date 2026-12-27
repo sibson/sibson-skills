@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import functools
 import hashlib
 import json
 import os
@@ -8,10 +9,9 @@ import shutil
 import signal
 import subprocess
 import sys
-import time
 
 import alternatives
-from alternatives import claude, git
+from alternatives import append, claude, common_dir, git, load
 from pr_routes import Refusal, from_mcp, from_shell, option, request
 
 CONFIG = '.claude/pr-gate.json'
@@ -21,7 +21,6 @@ DOCS = ['**/*.md', '**/*.markdown', '**/*.rst', '**/*.adoc', '**/*.org', '**/*.l
 TESTS = ['**/test/**', '**/tests/**', '**/test_*', '**/*_test.*', '**/*.test.*', '**/*.spec.*']
 REVIEWER = 'sibson-skills:pr-reviewer'
 TIME_LIMIT = 45
-DAY = 24 * 60 * 60
 
 BUILD = '''This pull request adds %(added)d source lines, and no alternative to its design has been built. That comes before /simplify.
 
@@ -63,14 +62,10 @@ REVIEW = '''This pull request changes code that no independent reviewer has pass
 Then re-run this, and tell the user in a line or two what the review found.'''
 
 
-class GitFailed(Exception):
-    pass
-
-
 def must(cwd, *args):
     done = subprocess.run(['git', *args], cwd=cwd, capture_output=True, timeout=30, env=dict(os.environ, GIT_TERMINAL_PROMPT='0'))
     if done.returncode:
-        raise GitFailed('git %s failed: %s' % (args[0], done.stderr.decode(errors='replace').strip()))
+        raise RuntimeError('git %s failed: %s' % (args[0], done.stderr.decode(errors='replace').strip()))
     return done.stdout
 
 
@@ -154,9 +149,10 @@ def load_config(cwd, base, end):
 
 
 def excluded(patterns):
-    return [':(top)'] + [':(top,exclude,glob,icase)' + p for p in patterns]
+    return (':(top)', *(':(top,exclude,glob,icase)' + p for p in patterns))
 
 
+@functools.lru_cache(maxsize=None)
 def fingerprint(cwd, start, end, code):
     diff = must(cwd, 'diff', '--binary', '--no-ext-diff', '--no-textconv', '--no-color', start, end, '--', *code)
     lines = [re.sub(rb'^@@ .*', b'@@', line) for line in diff.split(b'\n') if not line.startswith(b'index ')]
@@ -185,7 +181,7 @@ def change(cwd, base, head, repo, number, pushed):
         branch = current if current in named else ''.join(named[:1])
         base = base or base_of(cwd, '/'.join(remotes(cwd).get(remote, [])), number)
     elif pushed:
-        end = pushed_tip(cwd, remote, head or current)
+        end = pushed_tip(cwd, remote, head)
     else:
         end = resolve(cwd, branch if head else 'HEAD')
     base = base or git(cwd, 'config', 'branch.%s.gh-merge-base' % branch)
@@ -202,70 +198,43 @@ def change(cwd, base, head, repo, number, pushed):
                 added=sum(int(n) for n in re.findall(r'^(\d+)\t', counts, re.M)), patch=fingerprint(cwd, start, end, code))
 
 
-def load(path):
-    if not os.path.exists(path):
-        return []
-    with open(path) as f:
-        return [json.loads(line) for line in f]
-
-
-def append(path, **fields):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, 'a') as f:
-        f.write(json.dumps(fields) + '\n')
-
-
 def records_path(cwd):
-    folder = must(cwd, 'rev-parse', '--git-common-dir').decode().strip()
-    return os.path.join(os.path.realpath(os.path.join(cwd, folder)), 'pr-gate.jsonl')
+    return os.path.join(common_dir(cwd), 'pr-gate.jsonl')
 
 
-def record(cwd, kind, **fields):
-    append(records_path(cwd), kind=kind, time=time.strftime('%Y-%m-%d %H:%M'), **fields)
+def records(cwd, *kinds):
+    return [e for e in reversed(load(records_path(cwd))) if e['kind'] in kinds]
+
+
+def record(cwd, kind, start, end, verdict, **fields):
+    joined = {e['start'] for e in records(cwd, kind) if e['end'] == start and e['verdict'] == 'pass'}
+    for first in {start, *joined}:
+        append(records_path(cwd), kind=kind, start=first, end=end, verdict=verdict, **fields)
 
 
 def same_change(c, start, end):
-    if (start, end) == (c['start'], c['end']):
-        return True
-    known = resolve(c['cwd'], start) and resolve(c['cwd'], end)
-    return bool(known) and fingerprint(c['cwd'], start, end, c['code']) == c['patch']
+    try:
+        return (start, end) == (c['start'], c['end']) or fingerprint(c['cwd'], start, end, c['code']) == c['patch']
+    except RuntimeError:
+        return False
 
 
-def passes(c, kind):
-    latest = {}
-    for i, e in enumerate(load(records_path(c['cwd']))):
-        if e['kind'] == kind:
-            latest[e['start'], e['end']] = i, e.get('verdict', 'pass')
-    single = {span: i for span, (i, verdict) in latest.items() if verdict == 'pass'}
-    joined, queue = dict(single), list(single)
-    for start, middle in queue:
-        for (after, end), i in single.items():
-            if after == middle and (start, end) not in joined:
-                joined[start, end] = max(joined[start, middle], i)
-                queue.append((start, end))
-    failed = max((i for span, (i, verdict) in latest.items() if verdict != 'pass' and (span[1] == c['end'] or same_change(c, *span))), default=-1)
-    return sorted(joined.items(), key=lambda found: -found[1]), failed
-
-
-def covered(c, kind):
-    found, failed = passes(c, kind)
-    for (start, end), i in found[:40]:
-        if i > failed and same_change(c, start, end):
-            return True
-    return False
+def verdict(c, kind):
+    return next((e['verdict'] for e in records(c['cwd'], kind) if same_change(c, e['start'], e['end'])), None)
 
 
 def earlier(c, kind):
-    for (start, end), _ in passes(c, kind)[0]:
-        if start == c['start'] and end != c['end'] and git(c['cwd'], 'merge-base', '--is-ancestor', end, c['end']) is not None:
-            return end
+    for e in records(c['cwd'], kind):
+        if e['verdict'] == 'pass' and e['start'] == c['start'] and e['end'] != c['end'] and git(
+                c['cwd'], 'merge-base', '--is-ancestor', e['end'], c['end']) is not None:
+            return e['end']
     return None
 
 
 def refusal(wanted, model):
     c = change(**wanted)
     config = c['config']
-    if not wanted['pushed'] and not wanted['head'] and must(c['cwd'], 'status', '--porcelain', '--untracked-files=no', '--', *c['code']):
+    if not (wanted['head'] or wanted['number']) and must(c['cwd'], 'status', '--porcelain', '--untracked-files=no', '--', *c['code']):
         return 'PR gate: there are uncommitted changes to code, which no check has seen. Commit or undo them, then re-run this.'
     if not c['patch']:
         return None
@@ -273,16 +242,17 @@ def refusal(wanted, model):
     if minimum and c['added'] >= minimum and not alternatives.latest(c['cwd'], c['branch'], 'choice'):
         return BUILD % dict(added=c['added'], cwd=c['cwd'], script=shlex.quote(alternatives.__file__), start=c['start'][:12],
                             end=c['end'][:12], branch=shlex.quote(c['branch']), model=shlex.quote(model))
-    if config['simplify'] and not covered(c, 'simplify'):
+    if config['simplify'] and verdict(c, 'simplify') != 'pass':
         before = earlier(c, 'simplify')
         return SIMPLIFY % dict(
             stale=' The recorded run stopped at %s: go over the new commits only.' % before[:12] if before else '',
             start=(before or c['start'])[:12], end=c['end'][:12], cwd=c['cwd'],
             gate=shlex.quote(os.path.abspath(__file__)), options=c['options'])
-    if config['review'] and not covered(c, 'review'):
+    reviewed = config['review'] and verdict(c, 'review')
+    if config['review'] and reviewed != 'pass':
         before = earlier(c, 'review')
         stale = ' The last pass stopped at %s, so only the commits after it need a review.' % before[:12] if before else ''
-        if passes(c, 'review')[1] >= 0:
+        if reviewed == 'fail':
             stale = ' The last review of it found problems that need fixing.'
         guide = config['review_guide']
         return REVIEW % dict(
@@ -307,32 +277,23 @@ def before_tool(event):
             'hookEventName': 'PreToolUse', 'permissionDecision': 'deny', 'permissionDecisionReason': str(refused)}}
 
 
-def runs_path():
-    return os.path.join(alternatives.config_dir(), 'pr-gate-runs.jsonl')
-
-
-def note_run(cwd):
-    append(runs_path(), id=time.time_ns(), cwd=os.path.realpath(cwd))
-
-
 def top_level(cwd):
-    return in_repo(cwd) and os.path.realpath(git(cwd, 'rev-parse', '--show-toplevel') or cwd)
+    return git(cwd, 'rev-parse', '--show-toplevel')
 
 
-def unrecorded_run(cwd):
+def note_start(cwd):
+    append(records_path(cwd), kind='started', top=top_level(cwd))
+
+
+def started(cwd):
     top = top_level(cwd)
-    used = {e.get('run') for e in load(records_path(cwd))}
-    for run in reversed(load(runs_path())):
-        fresh = run['id'] not in used and time.time_ns() - run['id'] < DAY * 10 ** 9
-        if fresh and (top_level(run['cwd']) or top.startswith(run['cwd'].rstrip('/') + '/') and top) == top:
-            return run['id']
-    return None
+    return next((e['kind'] == 'started' for e in records(cwd, 'started', 'simplify') if e['top'] == top), False)
 
 
 def skill_started(event):
     name = event.get('command_name') or (event.get('tool_input') or {}).get('skill') or ''
-    if name.split(':')[-1] == 'simplify':
-        note_run(event['cwd'])
+    if name.split(':')[-1] == 'simplify' and in_repo(event['cwd']):
+        note_start(event['cwd'])
 
 
 def after_review(event):
@@ -354,7 +315,7 @@ def after_review(event):
             return {'decision': 'block', 'reason': 'The PR gate cannot record this review: %s. Give your full report again, ending with:\n\n'
                     'REVIEWED /path/to/checkout START..END\nVERDICT: pass or fail' % problem}
         return {'systemMessage': 'PR gate: the review was not recorded, because %s.' % problem}
-    record(cwd, 'review', start=start, end=end, verdict=verdicts[-1])
+    record(cwd, 'review', start, end, verdicts[-1])
     return None
 
 
@@ -385,11 +346,11 @@ def run(start, end):
         'worse. Then clean up what it missed. %s Keep going until the tests pass and you have nothing left to fix.' % (
             start, end, limits), '--no-session-persistence')
     print('Second pass:\n\n%s' % second['result'])
-    note_run(cwd)
+    note_start(cwd)
 
 
 def here(options):
-    return request(os.getcwd(), *(option(options, name) for name in ('--base', '--head', '--repo')))
+    return request(os.getcwd(), *(option(options, name) for name in ('--base', '--head', '--repo')), local=True)
 
 
 def done(summary, *options):
@@ -398,11 +359,10 @@ def done(summary, *options):
     if not text.strip():
         sys.exit('%s is empty; say what /simplify changed' % summary)
     c = change(**here(options))
-    run = unrecorded_run(c['cwd'])
-    if not run:
+    if not started(c['cwd']):
         sys.exit('/simplify has not run in %s since the last run was recorded. cd there in a call of its own, then invoke the simplify '
                  'skill with the Skill tool.' % c['cwd'])
-    record(c['cwd'], 'simplify', start=c['start'], end=c['end'], run=run, summary=text)
+    record(c['cwd'], 'simplify', c['start'], c['end'], 'pass', top=top_level(c['cwd']), summary=text)
     print('simplify run recorded for %s..%s' % (c['start'][:12], c['end'][:12]))
 
 

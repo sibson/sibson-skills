@@ -13,7 +13,7 @@
         ]
       },
       {
-        "matcher": "^mcp__.*(create|open|new|update)_?[Pp]ull_?[Rr]equest$",
+        "matcher": "^mcp__.*(create|update)_?[Pp]ull_?[Rr]equest$",
         "hooks": [
           {
             "type": "command",
@@ -49,6 +49,7 @@
     ],
     "UserPromptExpansion": [
       {
+        "matcher": "simplify",
         "hooks": [
           {
             "type": "command",
@@ -60,6 +61,7 @@
     ],
     "SubagentStop": [
       {
+        "matcher": "sibson-skills:pr-reviewer",
         "hooks": [
           {
             "type": "command",

@@ -55,13 +55,13 @@ def simple_commands(command, cwd):
                 folders.pop()
 
 
-def request(cwd, base=None, head=None, repo=None, number=None, pushed=False):
+def request(cwd, base=None, head=None, repo=None, number=None, local=False):
     for name in (base, head):
         if name and '$' in name:
             raise Refusal('PR gate: it cannot tell what %s stands for. Write the branch names out.' % name)
     if repo and re.search(r'[${}]', repo):
         repo = None
-    return dict(cwd=cwd, base=base, head=head, repo=repo, number=number, pushed=pushed)
+    return dict(cwd=cwd, base=base, head=head, repo=repo, number=number, pushed=not local and bool(head or number))
 
 
 def from_api(cwd, words):
@@ -71,7 +71,7 @@ def from_api(cwd, words):
         return None
     if not fields.get('head') or not fields.get('base'):
         raise Refusal('PR gate: name the branches with -f head= and -f base=, so it can check the change.')
-    return request(cwd, fields['base'], fields['head'], pulls[1], pushed=True)
+    return request(cwd, fields['base'], fields['head'], pulls[1])
 
 
 def from_gh(cwd, words):
@@ -82,13 +82,12 @@ def from_gh(cwd, words):
     if words[1:2] == ['api']:
         return from_api(cwd, words)
     if words[1:3] in (['pr', 'create'], ['pr', 'new'], ['stack', 'submit']):
-        head = option(words, '--head', '-H')
-        return request(cwd, option(words, '--base', '-B'), head, repo, pushed=bool(head))
+        return request(cwd, option(words, '--base', '-B'), option(words, '--head', '-H'), repo)
     if words[1:3] == ['pr', 'ready'] and '--undo' not in words:
         found = re.search(r' (?:https://[^/]+/([^/]+/[^/]+)/pull/)?(\d+)$', ' '.join(words))
         if not found:
             raise Refusal('PR gate: name the pull request by number, gh pr ready NUMBER, so it can look up the branches.')
-        return request(cwd, repo=found[1] or repo, number=found[2], pushed=True)
+        return request(cwd, repo=found[1] or repo, number=found[2])
     return None
 
 
@@ -120,8 +119,8 @@ def from_mcp(tool, fields, cwd):
         number = next((fields[k] for k in ('pullNumber', 'pull_number', 'number') if k in fields), None)
         if not number:
             raise Refusal('PR gate: cannot tell which pull request %s marks ready.' % tool)
-        yield request(cwd, fields.get('base'), repo=repo, number=str(number), pushed=True)
+        yield request(cwd, fields.get('base'), repo=repo, number=str(number))
         return
     if not fields.get('head') or not fields.get('base'):
         raise Refusal('PR gate: %s must name the head and base branches, so the change can be checked.' % tool)
-    yield request(cwd, fields['base'], fields['head'], repo, pushed=True)
+    yield request(cwd, fields['base'], fields['head'], repo)

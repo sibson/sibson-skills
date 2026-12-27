@@ -31,8 +31,8 @@ End with a comparison for someone who will decide in two minutes and has seen ne
 The last line is `RECOMMEND: original`, `RECOMMEND: alternative` or `RECOMMEND: same`.'''
 
 
-def git(cwd, *args, stdin=None):
-    done = subprocess.run(['git', *args], cwd=cwd, input=stdin, capture_output=True, text=True, errors='replace')
+def git(cwd, *args):
+    done = subprocess.run(['git', *args], cwd=cwd, capture_output=True, text=True, errors='replace')
     return done.stdout.strip() if done.returncode == 0 else None
 
 
@@ -63,24 +63,36 @@ def config_dir():
 
 
 def log_path():
-    return os.environ.get('ALTERNATIVES_LOG') or os.path.join(config_dir(), 'alternatives.jsonl')
+    return os.path.join(config_dir(), 'alternatives.jsonl')
 
 
-def entries():
-    if not os.path.exists(log_path()):
+def load(path):
+    if not os.path.exists(path):
         return []
-    with open(log_path()) as f:
+    with open(path) as f:
         return [json.loads(line) for line in f]
 
 
+def append(path, **fields):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, 'a') as f:
+        f.write(json.dumps(dict(time=time.strftime('%Y-%m-%d %H:%M'), **fields)) + '\n')
+
+
+def entries():
+    return load(log_path())
+
+
+def common_dir(cwd):
+    return os.path.realpath(os.path.join(cwd, must(cwd, 'rev-parse', '--git-common-dir')))
+
+
 def key(cwd, branch):
-    return dict(repo=os.path.realpath(os.path.join(cwd, must(cwd, 'rev-parse', '--git-common-dir'))), branch=branch)
+    return dict(repo=common_dir(cwd), branch=branch)
 
 
 def log(cwd, branch, **fields):
-    os.makedirs(os.path.dirname(log_path()), exist_ok=True)
-    with open(log_path(), 'a') as f:
-        f.write(json.dumps(dict(key(cwd, branch), time=time.strftime('%Y-%m-%d %H:%M'), **fields)) + '\n')
+    append(log_path(), **key(cwd, branch), **fields)
 
 
 def latest(cwd, branch, field):

@@ -23,10 +23,10 @@ class Base(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.top = os.path.realpath(tmp.name)
         self.repo = os.path.join(self.top, 'repo')
-        self.log = os.path.join(self.top, 'log.jsonl')
+        self.log = os.path.join(self.top, 'config', 'alternatives.jsonl')
         self.bin = os.path.join(self.top, 'bin')
         os.mkdir(self.bin)
-        self.env = dict(ENV, ALTERNATIVES_LOG=self.log, CLAUDE_CONFIG_DIR=os.path.join(self.top, 'config'), PATH=self.bin + os.pathsep + ENV['PATH'])
+        self.env = dict(ENV, CLAUDE_CONFIG_DIR=os.path.join(self.top, 'config'), PATH=self.bin + os.pathsep + ENV['PATH'])
         os.mkdir(self.repo)
         self.bare('o')
         self.executable('gh', 'print("main")')
@@ -45,8 +45,9 @@ class Base(unittest.TestCase):
         return path
 
     def decide(self, branch):
-        subprocess.run([sys.executable, os.path.join(HOOKS, 'alternatives.py'), 'decide', branch, 'skipped', 'test'],
-                       cwd=self.repo, env=self.env, check=True)
+        os.makedirs(os.path.dirname(self.log), exist_ok=True)
+        with open(self.log, 'a') as f:
+            f.write(json.dumps({'repo': os.path.join(self.repo, '.git'), 'branch': branch, 'choice': 'skipped'}) + '\n')
 
     def git(self, *args):
         return subprocess.run(['git', *args], cwd=self.repo, env=ENV, check=True, capture_output=True, text=True).stdout
@@ -78,7 +79,7 @@ class Base(unittest.TestCase):
 
     def send(self, name, **fields):
         event = json.dumps(dict({'hook_event_name': name, 'cwd': self.repo}, **fields))
-        done = subprocess.run([sys.executable, GATE], input=event, env=self.env, capture_output=True, text=True)
+        done = subprocess.run(['/bin/sh', os.path.join(HOOKS, 'pr-gate.sh')], input=event, env=self.env, capture_output=True, text=True)
         self.assertEqual((done.returncode, done.stderr), (0, ''))
         return json.loads(done.stdout) if done.stdout else None
 
@@ -246,8 +247,8 @@ class TestSimplify(Base):
         self.assertIsNone(self.reason('gh pr create -B feature --fill'))
         self.assertIsNone(self.reason('gh pr create --fill'))
 
-    def test_a_session_in_a_folder_above_the_checkout(self):
-        self.assertEqual(self.simplify(cwd=self.top).returncode, 0)
+    def test_a_run_outside_the_checkout_says_where_to_run_it(self):
+        self.assertIn('cd there', self.simplify(cwd=self.top).stderr)
 
     def test_a_run_counts_only_for_its_own_worktree(self):
         other = os.path.join(self.top, 'other')
@@ -533,13 +534,17 @@ class TestCrash(Base):
             self.assertEqual(done.returncode, 2)
             self.assertIn('RuntimeError: it broke', done.stderr)
 
-    def test_a_crash_on_anything_else_warns_and_lets_it_run(self):
+    def test_a_crash_on_anything_else_lets_it_run(self):
         hooks = self.broken()
         for event in (self.event('ls -l'), self.event('echo "walk through the stack trace"'), self.event('git commit -m "Weigh the pr cost"'),
-                      self.event('gh pr view 5'), {'hook_event_name': 'SubagentStop', 'agent_type': 'x', 'last_assistant_message': 'gh pr create'}):
+                      self.event('gh pr view 5')):
             done = self.shell(event, hooks)
-            self.assertEqual(done.returncode, 0)
-            self.assertIn('RuntimeError: it broke', json.loads(done.stdout)['systemMessage'])
+            self.assertEqual((done.returncode, done.stdout), (0, ''))
+
+    def test_a_crash_while_recording_warns(self):
+        done = self.shell({'hook_event_name': 'SubagentStop', 'last_assistant_message': 'gh pr create'}, self.broken())
+        self.assertEqual(done.returncode, 0)
+        self.assertIn('RuntimeError: it broke', json.loads(done.stdout)['systemMessage'])
 
     def test_a_missing_python_blocks_a_pull_request(self):
         for name in ('cat', 'dirname', 'tail', 'tr', 'grep'):

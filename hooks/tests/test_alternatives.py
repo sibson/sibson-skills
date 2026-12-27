@@ -4,7 +4,7 @@ import subprocess
 import sys
 import unittest
 
-from test_pr_gate import CODE, ENV, HOOKS, Base
+from test_pr_gate import CODE, HOOKS, Base
 
 SCRIPT = os.path.join(HOOKS, 'alternatives.py')
 BUILDER = '''
@@ -29,18 +29,14 @@ class Alternatives(Base):
     def setUp(self):
         super().setUp()
         self.commit({'new.py': CODE})
-        self.outside = os.path.dirname(self.repo)
-        self.calls = os.path.join(self.outside, 'calls')
+        self.calls = os.path.join(self.top, 'calls')
         self.builder(commits=True)
 
     def builder(self, commits):
-        path = os.path.join(self.outside, 'claude')
-        with open(path, 'w') as f:
-            f.write('#!%s%s' % (sys.executable, BUILDER % (commits, self.calls)))
-        os.chmod(path, 0o755)
+        self.executable('claude', BUILDER % (commits, self.calls))
 
     def alternatives(self, *args):
-        env = dict(ENV, PATH=self.outside + os.pathsep + ENV['PATH'], ALTERNATIVES_LOG=self.log, TMPDIR=self.outside)
+        env = dict(self.env, TMPDIR=self.top)
         return subprocess.run([sys.executable, SCRIPT, *args], cwd=self.repo, env=env, capture_output=True, text=True)
 
     def build(self):
@@ -71,7 +67,7 @@ class TestBuild(Alternatives):
         with open(self.calls) as f:
             self.assertEqual([call['args'][3] for call in map(json.loads, f)], ['claude-fable-5-2'])
         self.assertEqual(self.git('status', '--porcelain'), '')
-        self.assertEqual([name for name in os.listdir(self.outside) if name.startswith('build-')], [])
+        self.assertEqual([name for name in os.listdir(self.top) if name.startswith('build-')], [])
 
     def test_a_builder_that_finds_nothing_better_is_logged(self):
         self.builder(commits=False)

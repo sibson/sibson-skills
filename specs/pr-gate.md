@@ -21,7 +21,7 @@ has been through, in this order:
 1. **An alternative build**, when it adds 10 or more source lines outside
    tests. `hooks/alternatives.py` has a separate session rebuild the change
    without its main part, so the user can choose between two designs. Decided
-   once per branch.
+   once per branch. `alternatives.py stats` reports how past builds turned out.
 2. **`/simplify`**.
 3. **An independent review** by the plugin's `pr-reviewer` agent.
 
@@ -41,12 +41,11 @@ Each record holds a commit range in `pr-gate.jsonl` in the repository's common
 git directory, so worktrees share it. The gate compares a hash of that range's
 code diff with the hash of the pull request's. Line numbers are left out, so
 docs commits and a clean rebase keep the record; any change to code does not.
-Ranges that meet are joined, so after a pass only the later commits need another.
+A range that starts where a pass ended is also recorded joined to it, so after a
+pass only the later commits need another. The newest record of a change decides.
 
-A start of `/simplify` is noted in `pr-gate-runs.jsonl` in Claude's config
-folder, with the folder the session was in. `done` uses up one start from the
-last day, made in the same worktree or in a folder above it that is not a
-repository.
+`done` needs a start of `/simplify` in the same worktree since the last `done`. A
+session above the checkout has to `cd` into it first.
 
 The proof stops skipped steps and invented summaries. It does not stop an agent
 that sets out to forge the record file.
@@ -65,7 +64,7 @@ refuses and asks for the plain form.
 **The gate is there for steps that get skipped or forgotten, not for an agent
 that tries to get past it.** Commands that disguise the call, such as `eval`,
 `bash -c`, `curl`, a GraphQL mutation or odd quoting, are deliberately not
-handled. A script file would get past any such check, so covering more of them
+handled, nor are attached flags (`-fhead=x`) or a call inside `if … then`. A script file would get past any such check, so covering more of them
 adds code without adding protection.
 
 `gh pr create` pushes the local branch, so the gate checks that, and refuses
@@ -96,8 +95,8 @@ repository's choice into a cloud session.
 
 `pr-gate.sh` catches any failure, a missing `python3` included. If the command
 looks like it opens a pull request, it is blocked and the reason is shown.
-Anything else runs, with a warning: the hook sees every Bash command, and a
-broken gate should not stop them all. The MCP entry only ever sees pull request
+Other commands never reach Python: the script first looks for the words that open
+a pull request, which also keeps the cost to a few milliseconds. The MCP entry only ever sees pull request
 tools, so it also sets `onFailure: block`, which covers a hook that cannot start
 or times out.
 

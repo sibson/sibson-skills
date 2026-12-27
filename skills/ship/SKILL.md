@@ -7,7 +7,7 @@ description: Verify, commit, and open a single-concern PR. Use when work is fini
 
 Follow the steps in order. A failed step stops the skill — do not proceed and do not "fix it later".
 
-This plugin's PR gate refuses to open a pull request until steps 6 and 7 have run on the code being shipped. When it refuses, do what its message says; do not look for another way to open the PR. A repository sets which checks apply in `.claude/pr-gate.json` on its default branch.
+This plugin's PR gate refuses to open a pull request until step 6 is done for the code being shipped. When it refuses, do what its message says; do not look for another way to open the PR. A repository sets which checks apply in `.claude/pr-gate.json` on its default branch.
 
 ## 1. Branch
 
@@ -23,35 +23,25 @@ Run every suite the repo's CLAUDE.md names for the diff, or its `Makefile` targe
 
 ## 4. Comments
 
-Follow the `writing-code-comments` skill for every comment and docstring the diff adds. This comes before steps 6 and 7 because an edit to a comment in a code file changes the code they checked.
+Follow the `writing-code-comments` skill for every comment and docstring the diff adds. This comes before step 6 because an edit to a comment in a code file changes the code it checks.
 
 ## 5. Commit
 
 One-line subject. Body only when the *why* is non-obvious — and then it carries the rationale, so the PR description does not have to. Stage explicitly (`git add <files>`), then commit in a separate call.
 
-## 6. Simplify
+## 6. Pass the gate
 
-Skip this step and the next for a doc-only diff.
-
-See what the gate will ask for, adding `--base BRANCH` if the PR does not target the default branch:
+Run this, adding `--base BRANCH` if the PR does not target the default branch:
 
     python3 "${CLAUDE_PLUGIN_ROOT}/hooks/pr_gate.py" check
 
-If it asks for an alternative build, do that first. If it cannot run, tell the user the gate is not working, and carry on with the steps here.
+Do what it says, repeat step 3 after any edit to code, and run it again until it says nothing is left. It asks for what the change still needs: an alternative build, `/simplify`, then an independent review.
 
-Invoke the `simplify` skill on the diff against the base branch. Read each edit it makes and undo any that changes behaviour, weakens a test or reverses a deliberate choice. Repeat step 3 and commit the rest on its own. Then record the run with the `done` command from the gate's message.
+Check each review finding against the code before acting on it. If one is unclear, ask the user before changing anything.
 
-## 7. Review
+If the command cannot run, tell the user the gate is not working. Then run the `simplify` skill and the `sibson-skills:pr-reviewer` agent on the diff yourself, unless it is doc-only.
 
-Start the `sibson-skills:pr-reviewer` agent with the checkout's folder, the range `BASE..HEAD` and the requirements, not your belief that it works.
-
-Check each finding against the code before acting on it:
-
-- Right: fix it, repeat step 3 and commit. The new commits need steps 6 and 7 again.
-- Wrong: start the reviewer again with your evidence.
-- Unclear: ask the user before changing anything.
-
-## 8. PR
+## 7. PR
 
 Follow the `writing-pr-descriptions` skill. Push, then open the PR in a call of its own, with `gh pr create` or, where that is not available, the GitHub MCP tool. If this PR stacks on another, set the base to the parent branch, and say so in the first sentence.
 
