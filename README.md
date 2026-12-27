@@ -18,10 +18,44 @@ alternative is closed off.
 
 ## Hooks
 
-`hooks/hooks.json` ships one Claude Code hook with the plugin: after every
-file edit, a jscpd check that tells the agent when the edit copied code
-already in the repository. It needs `npx` and warns when it cannot run. See
-`specs/duplicate-code-hook.md`.
+`hooks/hooks.json` ships two Claude Code hooks with the plugin.
+
+**Duplicate code.** After every file edit, a jscpd check tells the agent when
+the edit copied code already in the repository. It needs `npx` and warns when it
+cannot run. See `specs/duplicate-code-hook.md`.
+
+**PR gate.** Claude cannot open a pull request, with `gh` or a GitHub MCP tool,
+until the change has been through these, in order:
+
+1. an alternative build, for changes that add 10 or more source lines. A nested
+   `claude -p` session builds the change a second way; expect up to 15 minutes
+   and about $2 at API prices;
+2. `/simplify`;
+3. a review by the plugin's own `pr-reviewer` agent.
+
+A later code change needs the last two again. A change to only docs or lock
+files needs none of them. It needs `git` and `python3`, and `gh` to mark a draft
+ready. If the gate crashes, it blocks the pull request and says why. See
+`specs/pr-gate.md` for what it does not cover.
+
+Every check is on unless the repository says otherwise in
+`.claude/pr-gate.json`, read from the pull request's base branch. The defaults:
+
+```json
+{
+  "simplify": true,
+  "review": true,
+  "alternative_min_lines": 10,
+  "exempt": [],
+  "review_guide": null
+}
+```
+
+- `alternative_min_lines`: `null` turns alternative builds off.
+- `exempt`: more globs that do not count as code, such as `"generated/**"`.
+- `review_guide`: a file in the repository for the reviewer to follow.
+
+Run the hook tests with `python3 -m unittest discover -s hooks/tests`.
 
 ## Mods
 
@@ -53,7 +87,18 @@ merge to `main` is an update that `claude plugin update` and auto-update pick
 up. Don't add one back; a fixed version hides every later commit until it is
 bumped.
 
-Run those on a local machine, and in the setup script of each cloud
-environment that should have the skills. A repo can also declare the
-marketplace in `.claude/settings.json` (`extraKnownMarketplaces` and
-`enabledPlugins`) so local sessions pick it up; cloud sessions do not.
+Run those on a local machine. A repo can also declare the marketplace in
+`.claude/settings.json` (`extraKnownMarketplaces` and `enabledPlugins`) so local
+sessions pick it up; cloud sessions do not.
+
+For each cloud environment that should have the skills and the PR gate, put
+these lines in its setup script:
+
+```bash
+claude plugin marketplace add sibson/sibson-skills
+claude plugin install sibson-skills@sibson-skills --scope user
+```
+
+No other plugin is required. To check that the gate is running in a cloud
+session, commit a code change to a branch and ask Claude to open a pull request:
+it should be refused until the checks have run.

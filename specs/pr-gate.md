@@ -1,0 +1,93 @@
+# PR gate
+
+`hooks/pr_gate.py`, started by `hooks/pr-gate.sh` and wired in
+`hooks/hooks.json`. The reviewer is `agents/pr-reviewer.md`.
+
+## Problem
+
+The gate used to live in `~/.claude` on one machine, as a hook on
+`gh pr create`. Cloud sessions never ran it, and vncdotool pull requests opened
+from them were called ready with no review. It also accepted any non-empty
+summary as proof that `/simplify` had run, missed every way of opening a pull
+request except a plain `gh pr create`, and let the command through when it
+crashed.
+
+## Behaviour
+
+Opening a pull request, or marking a draft ready, is denied until the change
+has been through, in this order:
+
+1. **An alternative build**, when it adds 10 or more source lines outside
+   tests. `hooks/alternatives.py` has a separate session rebuild the change
+   without its main part, so the user can choose between two designs. Decided
+   once per branch.
+2. **`/simplify`**.
+3. **An independent review** by the plugin's `pr-reviewer` agent.
+
+Docs and lock files do not count as code, so a change to only those needs none
+of the three.
+
+### What counts as proof
+
+| Check | Evidence |
+|---|---|
+| Alternative | `alternatives.py decide`, which needs a logged build unless the choice is `skipped` |
+| `/simplify` | a hook saw the skill start, whether Claude invoked it (`PostToolUse`) or the user typed it (`UserPromptExpansion`), or `pr_gate.py run` finished; then `pr_gate.py done SUMMARY` |
+| Review | a `SubagentStop` hook read `REVIEWED folder start..end` and `VERDICT: pass` in the reviewer's own last message |
+
+Each record holds a commit range in `pr-gate.jsonl` in the repository's common
+git directory, so worktrees share it. The gate compares a hash of that range's
+code diff with the hash of the pull request's. Line numbers are left out, so
+docs commits and a clean rebase keep the record; any change to code does not.
+A review of only the commits after an earlier pass extends that pass.
+
+The proof stops skipped steps and invented summaries. It does not stop an agent
+that sets out to forge the record file.
+
+### Routes
+
+- **Bash:** `gh pr create`, `gh pr new`, `gh pr ready`, `gh stack submit` and
+  `gh api …/pulls`, also inside `bash -c`, `eval`, substitutions, heredocs fed to
+  a shell, and wrappers such as `env` and `timeout`. `hooks/shell_commands.py`
+  reads the command, so the same words in a commit message do not count.
+- **Refused outright,** because the branches cannot be read from them: GraphQL
+  mutations, `curl`, and `hub pull-request`.
+- **MCP:** `create_pull_request` on any server, and `update_pull_request` when it
+  sets `draft` to false.
+
+For MCP, `gh api` and `gh pr ready`, GitHub uses the pushed branch, so the gate
+checks what is on the remote. For `gh pr create` it checks the local branch, and
+refuses uncommitted code or a command that commits first.
+
+Not covered: a script file that opens the pull request, the Create PR button in
+the web interface, and commits pushed after the pull request is open. Only a
+required check on GitHub can cover those.
+
+### Configuration
+
+A repository can commit `.claude/pr-gate.json`. The README lists the settings.
+It is read from the pull request's base branch, so a branch cannot loosen its
+own gate. An invalid file on the branch is refused before it can merge. If one is
+already on the base branch, a branch that repairs it is held to the defaults.
+
+Plugin options (`userConfig`) are stored per user, so they cannot carry a
+repository's choice into a cloud session.
+
+### When the gate crashes
+
+`pr-gate.sh` catches any failure, a missing `python3` included. If the command
+looks like it opens a pull request, it is blocked and the reason is shown.
+Anything else runs, with a warning: the hook sees every Bash command, and a
+broken gate should not stop them all. The MCP entry only ever sees pull request
+tools, so it also sets `onFailure: block`, which covers a hook that cannot start
+or times out.
+
+## Rejected
+
+- **Depending on the superpowers plugin** for the review. It is in another
+  marketplace, and a plugin whose dependency is missing does not load, which
+  would take the gate down with it.
+- **Accepting any review subagent.** The hook would have to guess from free text
+  what was reviewed and whether it passed.
+- **Only a required check on GitHub.** Stronger, but it needs setting up in each
+  repository, and it runs after the pull request is open.
