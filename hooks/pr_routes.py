@@ -41,7 +41,10 @@ def parse(words, values):
         elif word.startswith('-') and len(word) > 1:
             for at, short in enumerate(word[1:], 2):
                 if short not in values:
-                    flags.setdefault(short, []).append('')
+                    value = word[at + 1:] if word[at:at + 1] == '=' else ''
+                    flags.setdefault(short, []).append(value)
+                    if word[at:at + 1] == '=':
+                        break
                     continue
                 value = word[at:]
                 if not value:
@@ -52,6 +55,10 @@ def parse(words, values):
         else:
             given.append(word)
     return given, flags
+
+
+def on(flags, *names):
+    return any(flags[n][-1].lower() in ('', '1', 't', 'true') for n in names if n in flags)
 
 
 def request(cwd, base=None, head=None, repo=None, number=None, pushed=False):
@@ -119,16 +126,16 @@ def from_gh(cwd, words, command):
     if not creates and names != ['pr', 'ready']:
         return None
     given, flags = parse(rest, VALUES['create' if creates else 'ready'])
-    if 'help' in flags or 'h' in flags or 'undo' in flags:
+    if on(flags, 'help', 'h', 'undo'):
         return None
     repo = flags.get('repo', [repo])[-1]
     if creates:
         head = flags.get('head', [None])[-1]
         return request(cwd, flags.get('base', [None])[-1], head, repo, pushed=bool(head))
     target = given[0] if given else None
-    number = re.match(r'(?:https?://[^/]+/([^/]+/[^/]+)/pull/)?(\d+)\b', target or '')
+    number = re.match(r'(?:https?://[^/]+/([^/]+/[^/]+)/pull/(\d+)(?:[/?#].*)?|#?(\d+))$', target or '')
     if number:
-        return request(cwd, repo=number[1] or repo, number=number[2], pushed=True)
+        return request(cwd, repo=number[1] or repo, number=number[2] or number[3], pushed=True)
     return request(cwd, head=target, repo=repo, pushed=True)
 
 
@@ -165,7 +172,7 @@ def from_mcp(tool, fields, cwd):
         number = next((fields[k] for k in ('pullNumber', 'pull_number', 'number') if k in fields), None)
         if not re.match(r'\d+$', str(number)):
             raise Refusal('PR gate: cannot tell which pull request %s marks ready.' % tool)
-        yield request(cwd, repo=repo, number=str(number), pushed=True)
+        yield request(cwd, fields.get('base'), repo=repo, number=str(number), pushed=True)
         return
     if not fields.get('head') or not fields.get('base'):
         raise Refusal('PR gate: %s must name the head and base branches, so the change can be checked.' % tool)

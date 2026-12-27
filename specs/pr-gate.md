@@ -66,9 +66,11 @@ that sets out to forge the record file.
 uncommitted code. Every other route, and `gh pr create --head`, uses what is
 already pushed, so the gate checks the commit on the remote. A command that
 changes or pushes the branch first is refused where that would change the answer.
-A pull request named by number is read from `refs/pull/N/head`, which needs no
-`gh`. Its base is not known that way, so it is compared with the branch's
-`gh-merge-base` setting or the default branch.
+A pull request named by number is read from `refs/pull/N/head`. Its base comes
+from `gh api`. Without `gh` the gate compares it with the branch's
+`gh-merge-base` setting or the default branch, since refusing would leave a
+session that has only MCP no way to mark a draft ready. That can be the wrong
+base for a backport.
 
 Not covered: a script file that opens the pull request, a script piped to a
 shell with `echo`, the Create PR button in the web interface, and commits pushed

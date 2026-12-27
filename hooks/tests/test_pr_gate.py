@@ -29,6 +29,7 @@ class Base(unittest.TestCase):
         self.env = dict(ENV, ALTERNATIVES_LOG=self.log, CLAUDE_CONFIG_DIR=os.path.join(self.top, 'config'), PATH=self.bin + os.pathsep + ENV['PATH'])
         os.mkdir(self.repo)
         self.bare('o')
+        self.executable('gh', 'sys.exit("not signed in")')
         self.git('init', '-q', '-b', 'main')
         self.git('remote', 'add', 'origin', os.path.join(self.top, 'o', 'project.git'))
         self.commit({'app.py': 'start = 1\n'})
@@ -180,6 +181,12 @@ class TestReview(Base):
         self.review()
         self.assertIsNone(self.reason())
 
+    def test_a_failed_review_still_counts_after_a_docs_commit(self):
+        self.review()
+        self.review(verdict='fail')
+        self.commit({'README.md': CODE})
+        self.assertIn('found problems', self.reason())
+
     def test_other_agents_do_not_count(self):
         self.review(agent='general-purpose')
         self.assertIsNotNone(self.reason())
@@ -292,7 +299,8 @@ class TestShellRoutes(Base):
                 'gh api repos/$(gh repo view -q .x)/pulls -f head=feature -f base=main',
                 'gh api -X GET repos/o/project/pulls -X POST -f head=other -f head=feature -f base=main',
                 'gh pr -R o/project create --fill', 'gh pr --repo o/project new', 'gh pr create -t -h -b x', 'gh pr create -dH feature',
-                'gh pr create --base nowhere --base main', 'gh pr ready', 'gh pr ready feature',
+                'gh pr create --base nowhere --base main', 'gh pr ready', 'gh pr ready --undo=false', 'gh pr create --help=false',
+                "eval $'true\\ngh pr create'", 'gh pr ready feature',
                 "cat <<'EOF' | bash\ngh pr create\nEOF", 'bash <<< "gh pr create"', 'gh pr create>log', '2>/dev/null gh pr create',
                 'function f { gh pr create; }; f', 'cat <<EOF\na "quoted" $(gh pr create)\nEOF', 'cat <(gh pr create)',
                 'gh api -X POST /repos/{owner}/{repo}/pulls -f head=o:feature -f base=main'):
@@ -306,7 +314,7 @@ class TestShellRoutes(Base):
                         'gh pr create --head "$(git branch --show-current)"', 'gh pr $VERB', 'gh pr create -R o/elsewhere',
                         'gh api repos/o/project/pulls -f head=stranger:feature -f base=main',
                         'gh api repos/o/r/pulls --input missing.json', 'curl -d @b https://api.github.com/repos/o/r/pulls',
-                        'hub pull-request', "gh pr create --title 'it"):
+                        'hub pull-request', "gh pr create --title 'it", "$'\\x67h' pr create; gh pr create"):
             with self.subTest(command):
                 self.assertIn('PR gate:', self.reason(command) or '')
 
@@ -357,6 +365,20 @@ class TestShellRoutes(Base):
         for command in ready:
             self.assertIsNone(self.reason(command))
         self.assertIn('no pull request 6', self.reason('gh pr ready 6'))
+
+    def test_a_branch_whose_name_starts_with_a_number(self):
+        self.git('push', '-q', 'origin', 'main:refs/pull/5/head', 'feature:5-fix')
+        self.assertIn('/simplify', self.reason('gh pr ready 5-fix'))
+
+    def test_the_base_of_a_draft_is_looked_up(self):
+        self.git('push', '-q', 'origin', 'feature:refs/pull/5/head', 'feature:main', 'main:release')
+        self.git('fetch', '-q')
+        self.executable('gh', 'print("release" if sys.argv[1:3] == ["api", "repos/o/project/pulls/5"] else sys.exit(1))')
+        self.assertIn('/simplify', self.reason('gh pr ready 5'))
+
+    def test_a_number_needs_the_very_repository(self):
+        self.git('push', '-q', 'origin', 'main:refs/pull/5/head')
+        self.assertIn('not a checkout of upstream/project', self.reason('gh pr ready https://github.com/upstream/project/pull/5'))
 
     def test_a_head_that_is_named_is_checked_as_pushed(self):
         self.commit({'new.py': CODE + 'fixed = 1\n'})

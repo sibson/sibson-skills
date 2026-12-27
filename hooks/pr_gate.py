@@ -4,6 +4,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -87,14 +88,14 @@ def remotes(cwd):
     return {name: re.sub(r'(\.git)?/*$', '', url).lower().replace(':', '/').split('/')[-2:] for name, url in found}
 
 
-def remote_for(cwd, repo):
+def remote_for(cwd, repo, exact):
     found = remotes(cwd)
     if not repo:
         return 'upstream' if 'upstream' in found else 'origin'
     wanted = repo.lower().split('/')
-    for same in (lambda r: r == wanted, lambda r: r[-1] == wanted[-1]):
+    for size in (2,) if exact else (2, 1):
         for name, remote in found.items():
-            if same(remote):
+            if remote[-size:] == wanted[-size:]:
                 return name
     raise Refusal('PR gate: %s is not a checkout of %s, so the change cannot be checked. cd into its checkout, in a call of its own, '
                   'and try again.' % (cwd, repo))
@@ -163,16 +164,25 @@ def fingerprint(cwd, start, end, code):
     return hashlib.sha256(b'\n'.join(lines)).hexdigest() if diff else ''
 
 
+def base_of(cwd, repo, number):
+    if not shutil.which('gh'):
+        return None
+    done = subprocess.run(['gh', 'api', 'repos/%s/pulls/%s' % (repo, number), '--jq', '.base.ref'], cwd=cwd, capture_output=True, text=True,
+                          timeout=15)
+    return done.stdout.strip() if done.returncode == 0 else None
+
+
 def change(cwd, base, head, repo, number, pushed):
     if not in_repo(cwd):
         raise Refusal('PR gate: cannot tell which repository this pull request is for. cd to a plain path inside its checkout, in a call of its own.')
-    remote = remote_for(cwd, repo)
+    remote = remote_for(cwd, repo, exact=number)
     current = git(cwd, 'branch', '--show-current')
     branch = (head or '').split(':')[-1] or current
     if number:
         end = remote_tip(cwd, remote, 'refs/pull/%s/head' % number, '%s has no pull request %s.' % (remote, number))
         named = must(cwd, 'for-each-ref', '--points-at', end, '--format=%(refname:short)', 'refs/heads').decode().split()
         branch = current if current in named else ''.join(named[:1])
+        base = base or base_of(cwd, '/'.join(remotes(cwd).get(remote, [])), number)
     elif pushed:
         end = pushed_tip(cwd, remote, head or current)
     else:
@@ -213,6 +223,13 @@ def record(cwd, kind, **fields):
     append(records_path(cwd), kind=kind, time=time.strftime('%Y-%m-%d %H:%M'), **fields)
 
 
+def same_change(c, start, end):
+    if (start, end) == (c['start'], c['end']):
+        return True
+    known = resolve(c['cwd'], start) and resolve(c['cwd'], end)
+    return bool(known) and fingerprint(c['cwd'], start, end, c['code']) == c['patch']
+
+
 def passes(c, kind):
     latest = {}
     for i, e in enumerate(load(records_path(c['cwd']))):
@@ -225,15 +242,14 @@ def passes(c, kind):
             if after == middle and (start, end) not in joined:
                 joined[start, end] = max(joined[start, middle], i)
                 queue.append((start, end))
-    failed = max((i for (_, end), (i, verdict) in latest.items() if verdict != 'pass' and end == c['end']), default=-1)
+    failed = max((i for span, (i, verdict) in latest.items() if verdict != 'pass' and (span[1] == c['end'] or same_change(c, *span))), default=-1)
     return sorted(joined.items(), key=lambda found: -found[1]), failed
 
 
 def covered(c, kind):
     found, failed = passes(c, kind)
     for (start, end), i in found[:40]:
-        if i > failed and ((start, end) == (c['start'], c['end']) or resolve(c['cwd'], start) and resolve(c['cwd'], end)
-                           and fingerprint(c['cwd'], start, end, c['code']) == c['patch']):
+        if i > failed and same_change(c, start, end):
             return True
     return False
 

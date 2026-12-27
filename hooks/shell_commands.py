@@ -7,6 +7,9 @@ WRAPPERS = ('env', 'command', 'builtin', 'exec', 'nohup', 'nice', 'timeout', 'gt
 OPENERS = ('gh', 'hub', 'curl', 'wget', 'eval') + SHELLS
 
 
+ESCAPES = {'n': '\n', 't': '\t', 'r': '\r'}
+
+
 class Unparsed(Exception):
     pass
 
@@ -49,7 +52,10 @@ class Parser:
         while self.at < len(self.text):
             if self.text[self.at] == "'":
                 self.at += 1
-                return re.sub(r'\\(.)', r'\1', self.text[start:self.at - 1], flags=re.S)
+                found = self.text[start:self.at - 1]
+                if re.search(r'''\\[^\\'"ntr]''', re.sub(r'\\\\', '', found)):
+                    raise Unparsed('an escape it does not know')
+                return re.sub(r'\\(.)', lambda m: ESCAPES.get(m[1], m[1]), found, flags=re.S)
             self.at += 2 if self.text[self.at] == '\\' else 1
         raise Unparsed('unbalanced quoting')
 
