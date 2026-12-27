@@ -1,7 +1,8 @@
 # PR gate
 
 `hooks/pr_gate.py`, started by `hooks/pr-gate.sh` and wired in
-`hooks/hooks.json`. The reviewer is `agents/pr-reviewer.md`.
+`hooks/hooks.json`. `hooks/pr_routes.py` recognises the commands and tools that
+open a pull request. The reviewer is `agents/pr-reviewer.md`.
 
 ## Problem
 
@@ -25,7 +26,8 @@ has been through, in this order:
 3. **An independent review** by the plugin's `pr-reviewer` agent.
 
 Docs and lock files do not count as code, so a change to only those needs none
-of the three.
+of the three. `.txt` files do count, because builds read files such as
+`requirements.txt` and `CMakeLists.txt`.
 
 ### What counts as proof
 
@@ -39,7 +41,12 @@ Each record holds a commit range in `pr-gate.jsonl` in the repository's common
 git directory, so worktrees share it. The gate compares a hash of that range's
 code diff with the hash of the pull request's. Line numbers are left out, so
 docs commits and a clean rebase keep the record; any change to code does not.
-A review of only the commits after an earlier pass extends that pass.
+Ranges that meet are joined, so after a pass only the later commits need another.
+
+A start of `/simplify` is noted in `pr-gate-runs.jsonl` in Claude's config
+folder, with the folder the session was in. `done` uses up one start from the
+last day, made in the same worktree or in a folder above it that is not a
+repository.
 
 The proof stops skipped steps and invented summaries. It does not stop an agent
 that sets out to forge the record file.
@@ -51,17 +58,21 @@ that sets out to forge the record file.
   a shell, and wrappers such as `env` and `timeout`. `hooks/shell_commands.py`
   reads the command, so the same words in a commit message do not count.
 - **Refused outright,** because the branches cannot be read from them: GraphQL
-  mutations, `curl`, and `hub pull-request`.
+  mutations, `curl`, `hub pull-request`, and branch names held in a variable.
 - **MCP:** `create_pull_request` on any server, and `update_pull_request` when it
   sets `draft` to false.
 
-For MCP, `gh api` and `gh pr ready`, GitHub uses the pushed branch, so the gate
-checks what is on the remote. For `gh pr create` it checks the local branch, and
-refuses uncommitted code or a command that commits first.
+`gh pr create` pushes the local branch, so the gate checks that, and refuses
+uncommitted code. Every other route, and `gh pr create --head`, uses what is
+already pushed, so the gate checks the commit on the remote. A command that
+changes or pushes the branch first is refused where that would change the answer.
+A pull request named by number is read from `refs/pull/N/head`, which needs no
+`gh`. Its base is not known that way, so it is compared with the branch's
+`gh-merge-base` setting or the default branch.
 
-Not covered: a script file that opens the pull request, the Create PR button in
-the web interface, and commits pushed after the pull request is open. Only a
-required check on GitHub can cover those.
+Not covered: a script file that opens the pull request, a script piped to a
+shell with `echo`, the Create PR button in the web interface, and commits pushed
+after the pull request is open. Only a required check on GitHub can cover those.
 
 ### Configuration
 

@@ -26,17 +26,22 @@ class Base(unittest.TestCase):
         self.log = os.path.join(self.top, 'log.jsonl')
         self.bin = os.path.join(self.top, 'bin')
         os.mkdir(self.bin)
-        self.env = dict(ENV, ALTERNATIVES_LOG=self.log, PATH=self.bin + os.pathsep + ENV['PATH'])
+        self.env = dict(ENV, ALTERNATIVES_LOG=self.log, CLAUDE_CONFIG_DIR=os.path.join(self.top, 'config'), PATH=self.bin + os.pathsep + ENV['PATH'])
         os.mkdir(self.repo)
-        subprocess.run(['git', 'init', '-q', '--bare', os.path.join(self.top, 'project.git')], check=True, env=ENV)
+        self.bare('o')
         self.git('init', '-q', '-b', 'main')
-        self.git('remote', 'add', 'origin', os.path.join(self.top, 'project.git'))
+        self.git('remote', 'add', 'origin', os.path.join(self.top, 'o', 'project.git'))
         self.commit({'app.py': 'start = 1\n'})
         self.push('main')
         self.git('remote', 'set-head', 'origin', 'main')
         self.git('checkout', '-q', '-b', 'feature')
         for branch in self.decided:
             self.decide(branch)
+
+    def bare(self, owner):
+        path = os.path.join(self.top, owner, 'project.git')
+        subprocess.run(['git', 'init', '-q', '--bare', path], check=True, env=ENV)
+        return path
 
     def decide(self, branch):
         subprocess.run([sys.executable, os.path.join(HOOKS, 'alternatives.py'), 'decide', branch, 'skipped', 'test'],
@@ -86,9 +91,9 @@ class Base(unittest.TestCase):
     def reason(self, command=OPEN, **fields):
         return self.tool('Bash', {'command': command}, **fields)
 
-    def simplify(self, *args, summary='Nothing to change.\n', skill='simplify'):
+    def simplify(self, *args, summary='Nothing to change.\n', skill='simplify', **fields):
         if skill:
-            self.send('PostToolUse', tool_name='Skill', tool_input={'skill': skill})
+            self.send('PostToolUse', tool_name='Skill', tool_input={'skill': skill}, **fields)
         path = os.path.join(self.top, 'summary.md')
         with open(path, 'w') as f:
             f.write(summary)
@@ -223,11 +228,42 @@ class TestSimplify(Base):
         self.review(start='feature')
         self.assertIsNone(self.reason('gh pr create -B feature --fill'))
 
+    def test_a_stacked_branch_whose_parent_has_passed(self):
+        self.both()
+        self.push('feature')
+        self.git('checkout', '-q', '-b', 'top')
+        self.commit({'top.py': CODE})
+        self.push('top')
+        self.simplify('--base', 'feature')
+        self.review(start='feature')
+        self.assertIsNone(self.reason('gh pr create -B feature --fill'))
+        self.assertIsNone(self.reason('gh pr create --fill'))
+
+    def test_a_session_in_a_folder_above_the_checkout(self):
+        self.assertEqual(self.simplify(cwd=self.top).returncode, 0)
+
+    def test_a_run_counts_only_for_its_own_worktree(self):
+        other = os.path.join(self.top, 'other')
+        self.git('worktree', 'add', '-q', '-b', 'top', other, 'main')
+        self.assertIn('has not run', self.simplify(cwd=other).stderr)
+        self.assertEqual(self.simplify().returncode, 0)
+
+    def test_check_says_what_is_left_without_opening_anything(self):
+        def check():
+            return subprocess.run([sys.executable, GATE, 'check'], cwd=self.repo, env=self.env, capture_output=True, text=True).stdout
+        self.assertIn('/simplify has not been over', check())
+        self.both()
+        self.assertIn('Nothing is left', check())
+
 
 class TestExempt(Base):
     def test_docs_and_lock_files(self):
         self.commit({'docs/a.md': CODE, 'uv.lock': CODE})
         self.assertIsNone(self.reason())
+
+    def test_text_files_that_builds_read_are_code(self):
+        self.commit({'requirements.txt': 'requests\n'})
+        self.assertIsNotNone(self.reason())
 
     def test_only_the_lines_a_stacked_branch_adds(self):
         self.commit({'new.py': CODE})
@@ -246,26 +282,39 @@ class TestShellRoutes(Base):
         for command in (
                 'gh pr create --fill', 'git push -u origin feature && gh pr create --fill', 'git push\ngh pr new --fill',
                 'URL="$(gh pr create --fill)"', 'X=`gh pr create --fill`', 'X=$(gh pr create --fill)', '"$(echo "$(gh pr create)")"',
-                'PR_LONG=1 gh -R o/r pr create --fill', 'gh --repo=o/r pr create', 'gh stack submit', 'bash -c "gh pr create --fill"',
+                'PR_LONG=1 gh -R o/project pr create --fill', 'gh --repo=o/project pr create', 'gh stack submit', 'bash -c "gh pr create --fill"',
                 "bash -lc 'cd . && gh pr create --fill'", 'eval "gh pr create --fill"', 'env A=1 gh pr create', 'command gh pr create',
                 '/opt/homebrew/bin/gh pr create', 'timeout -s KILL 60 gh pr create', 'if true; then gh pr create; fi',
                 'gh pr create --body "$(cat <<\'EOF\'\nit\'s\nEOF\n)"', 'bash <<EOF\ngh pr create\nEOF', 'gh pr create 2>&1 | tail -1',
-                'gh \\\n pr create', 'gh api repos/o/r/pulls -f title=t -f head=feature -f base=main',
+                'gh \\\n pr create', 'gh api repos/o/project/pulls -f title=t -f head=feature -f base=main',
+                'gh api repos/$REPO/pulls -f title=t -f head=feature -f base=main', 'gh api "$URL" -f head=feature -f base=main',
+                'gh api repos/${GITHUB_REPOSITORY}/pulls -ftitle=t -fhead=feature -fbase=main',
+                'gh api repos/$(gh repo view -q .x)/pulls -f head=feature -f base=main',
+                'gh api -X GET repos/o/project/pulls -X POST -f head=other -f head=feature -f base=main',
+                'gh pr -R o/project create --fill', 'gh pr --repo o/project new', 'gh pr create -t -h -b x', 'gh pr create -dH feature',
+                'gh pr create --base nowhere --base main', 'gh pr ready', 'gh pr ready feature',
+                "cat <<'EOF' | bash\ngh pr create\nEOF", 'bash <<< "gh pr create"', 'gh pr create>log', '2>/dev/null gh pr create',
+                'function f { gh pr create; }; f', 'cat <<EOF\na "quoted" $(gh pr create)\nEOF', 'cat <(gh pr create)',
                 'gh api -X POST /repos/{owner}/{repo}/pulls -f head=o:feature -f base=main'):
             with self.subTest(command):
                 self.assertIn('/simplify has not been over', self.reason(command) or '')
 
     def test_routes_it_cannot_check_are_refused(self):
         for command in ('gh api graphql -f query="mutation{createPullRequest(input:{})}"', 'gh api repos/o/r/pulls -f title=t',
+                        'gh api graphql --input missing.json', "gh api graphql -F query=@- <<'EOF'\nmutation{createPullRequest}\nEOF",
+                        'curl -X POST -d @b https://api.github.com/repos/$REPO/pulls', 'curl -sXPOST https://api.github.com/repos/o/r/pulls',
+                        'gh pr create --head "$(git branch --show-current)"', 'gh pr $VERB', 'gh pr create -R o/elsewhere',
+                        'gh api repos/o/project/pulls -f head=stranger:feature -f base=main',
                         'gh api repos/o/r/pulls --input missing.json', 'curl -d @b https://api.github.com/repos/o/r/pulls',
-                        'hub pull-request', 'gh pr ready', "gh pr create --title 'it"):
+                        'hub pull-request', "gh pr create --title 'it"):
             with self.subTest(command):
                 self.assertIn('PR gate:', self.reason(command) or '')
 
     def test_commands_that_open_no_pull_request(self):
         for command in ('gh pr view 5', 'gh pr create --help', 'git commit -m "refuse gh pr create without simplifying"',
                         "git commit -m 'refuse `gh pr create` and $(gh pr create)'", "echo it's unbalanced", 'gh api repos/o/r/pulls',
-                        'gh api repos/o/r/pulls/5/comments -f body=hi', 'curl https://api.github.com/repos/o/r/pulls', 'gh pr ready 5 --undo',
+                        'gh api repos/o/r/pulls/5/comments -f body=hi', 'curl https://api.github.com/repos/o/r/pulls', 'gh pr ready 5 --undo', "git commit -m $'don\\'t run gh pr create here'",
+                        'gh api graphql -f query="{viewer{login}}"', 'gh api -X GET repos/o/r/pulls -f state=open',
                         'cat <<EOF\ngh pr create\nEOF', 'echo hi # gh pr create', 'gh pr list && gh issue create', 'rg "gh pr create" .'):
             with self.subTest(command):
                 self.assertIsNone(self.reason(command))
@@ -281,7 +330,7 @@ class TestShellRoutes(Base):
 
     def test_a_branch_named_with_head(self):
         self.git('checkout', '-q', 'main')
-        self.assertIn('/simplify', self.reason('gh pr create --head me:feature --fill'))
+        self.assertIn('/simplify', self.reason('gh pr create --head o:feature --fill'))
 
     def test_a_base_it_cannot_find(self):
         self.assertIn('nowhere', self.reason('gh pr create --base nowhere --fill'))
@@ -300,16 +349,32 @@ class TestShellRoutes(Base):
         self.assertIsNone(self.reason('git push && gh pr create --fill'))
 
     def test_a_draft_marked_ready(self):
-        self.executable('gh', 'assert sys.argv[1:] == ["api", "repos/o/r/pulls/5"], sys.argv\n'
-                              'print(json.dumps({"base": {"ref": "main"}, "head": {"ref": "feature"}}))')
-        for command in ('gh pr ready 5 -R o/r', 'gh pr ready https://github.com/o/r/pull/5'):
+        self.git('push', '-q', 'origin', 'feature:refs/pull/5/head')
+        ready = ('gh pr ready 5 -R o/project', 'gh pr -R o/project ready 5', 'gh pr ready https://github.com/o/project/pull/5')
+        for command in ready:
             self.assertIn('/simplify', self.reason(command))
         self.both()
-        self.assertIsNone(self.reason('gh pr ready 5 -R o/r'))
+        for command in ready:
+            self.assertIsNone(self.reason(command))
+        self.assertIn('no pull request 6', self.reason('gh pr ready 6'))
 
-    def test_a_pull_request_it_cannot_look_up(self):
-        self.executable('gh', 'sys.exit("HTTP 403")')
-        self.assertIn('HTTP 403', self.reason('gh pr ready 5'))
+    def test_a_head_that_is_named_is_checked_as_pushed(self):
+        self.commit({'new.py': CODE + 'fixed = 1\n'})
+        self.both()
+        self.assertIsNone(self.reason())
+        self.assertIn('/simplify', self.reason('gh pr create --head feature --fill'))
+
+    def test_a_push_in_the_same_command_as_a_route_that_uses_the_pushed_branch(self):
+        self.both()
+        for command in ('gh pr ready', 'gh api repos/o/project/pulls -f head=feature -f base=main', 'gh pr create --head feature'):
+            self.assertIsNone(self.reason(command))
+            self.assertIn('before it opens', self.reason('git push && ' + command))
+
+    def test_a_branch_on_a_fork(self):
+        self.git('remote', 'add', 'fork', self.bare('me'))
+        self.git('push', '-q', 'fork', 'feature')
+        self.git('push', '-q', 'origin', ':feature')
+        self.assertIn('/simplify', self.reason('gh pr create --head me:feature --fill'))
 
 
 class TestMcp(Base):
@@ -347,8 +412,7 @@ class TestMcp(Base):
         self.assertIn('not a checkout of o/elsewhere', self.open(repo='elsewhere'))
 
     def test_updating_a_pull_request_only_matters_when_it_becomes_ready(self):
-        self.push('feature')
-        self.executable('gh', 'print(json.dumps({"base": {"ref": "main"}, "head": {"ref": "feature"}}))')
+        self.git('push', '-q', 'origin', 'feature:refs/pull/5/head')
         update = 'mcp__github__update_pull_request'
         self.assertIsNone(self.tool(update, {'owner': 'o', 'repo': 'project', 'pullNumber': 5, 'title': 'x'}))
         self.assertIn('/simplify', self.tool(update, {'owner': 'o', 'repo': 'project', 'pullNumber': 5, 'draft': False}))
@@ -457,14 +521,15 @@ class TestCrash(Base):
     def test_a_crash_blocks_a_pull_request_and_says_why(self):
         hooks = self.broken()
         mcp = dict(self.event(''), tool_name='mcp__github__create_pull_request')
-        for event in (self.event(OPEN), self.event('bash -c "gh pr create"'), self.event('gh api repos/o/r/pulls -f a=b'), mcp):
+        for event in (self.event(OPEN), self.event('bash -c "gh pr create"'), self.event('ls\ngh -R "o/r" pr create'), self.event('gh api repos/o/r/pulls -f a=b'), mcp):
             done = self.shell(event, hooks)
             self.assertEqual(done.returncode, 2)
             self.assertIn('RuntimeError: it broke', done.stderr)
 
     def test_a_crash_on_anything_else_warns_and_lets_it_run(self):
         hooks = self.broken()
-        for event in (self.event('ls -l'), {'hook_event_name': 'SubagentStop', 'agent_type': 'x', 'last_assistant_message': 'gh pr create'}):
+        for event in (self.event('ls -l'), self.event('echo "walk through the stack trace"'), self.event('git commit -m "Weigh the pr cost"'),
+                      self.event('gh pr view 5'), {'hook_event_name': 'SubagentStop', 'agent_type': 'x', 'last_assistant_message': 'gh pr create'}):
             done = self.shell(event, hooks)
             self.assertEqual(done.returncode, 0)
             self.assertIn('RuntimeError: it broke', json.loads(done.stdout)['systemMessage'])

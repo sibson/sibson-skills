@@ -11,19 +11,17 @@ import time
 
 import alternatives
 from alternatives import claude, git
-from shell_commands import Unparsed, commands
+from pr_routes import Refusal, from_mcp, from_shell, parse, request
 
 CONFIG = '.claude/pr-gate.json'
 DEFAULTS = dict(simplify=True, review=True, alternative_min_lines=10, exempt=[], review_guide=None)
-DOCS = ['**/*.md', '**/*.markdown', '**/*.rst', '**/*.txt', '**/*.adoc', '**/*.org', '**/*.lock', '**/*-lock.json',
+DOCS = ['**/*.md', '**/*.markdown', '**/*.rst', '**/*.adoc', '**/*.org', '**/*.lock', '**/*-lock.json',
         '**/*-lock.yaml']
 TESTS = ['**/test/**', '**/tests/**', '**/test_*', '**/*_test.*', '**/*.test.*', '**/*.spec.*']
 REVIEWER = 'sibson-skills:pr-reviewer'
-MOVES_HEAD = ('add', 'am', 'checkout', 'cherry-pick', 'commit', 'merge', 'pull', 'rebase', 'reset', 'revert', 'switch')
-PULLS = re.compile(r'(^|/)repos/[^/\s]+/[^/\s]+/pulls/?(\?.*)?$')
-MUTATION = re.compile(r'\b(createPullRequest|markPullRequestReadyForReview)\b')
-LOOKS_LIKE_PR = re.compile(r'\b(gh|hub)\b.*\b(pr|stack|pull-request)\b|/pulls\b|' + MUTATION.pattern, re.S)
 TIME_LIMIT = 45
+DAY = 24 * 60 * 60
+OPTIONS = {'B': 'base', 'H': 'head', 'R': 'repo'}
 
 BUILD = '''This pull request adds %(added)d source lines, and no alternative to its design has been built. That comes before /simplify.
 
@@ -42,7 +40,7 @@ Then re-run this. It will ask for /simplify next.'''
 
 SIMPLIFY = '''This pull request changes code that /simplify has not been over.%(stale)s
 
-1. Commit your work, then invoke the simplify skill with the Skill tool on this change: git diff %(start)s %(end)s
+1. Commit your work. From %(cwd)s (if you are elsewhere, cd there first in a call of its own), invoke the simplify skill with the Skill tool on this change: git diff %(start)s %(end)s
 
    Or, where claude -p works, have two cheaper Haiku sessions do it, the second checking the first. Run this from %(cwd)s in the background and do not touch the checkout meanwhile:
 
@@ -52,7 +50,7 @@ SIMPLIFY = '''This pull request changes code that /simplify has not been over.%(
 3. Run the project's lint, type checks and tests, and commit what is left as a commit of its own.
 4. Write what it changed, what you undid and why to a file outside the repository, then run, from %(cwd)s:
 
-    python3 %(gate)s done SUMMARY %(options)s
+    python3 %(gate)s done SUMMARY%(options)s
 
 Then re-run this, and tell the user in a line or two what it changed and what you undid.'''
 
@@ -63,10 +61,6 @@ REVIEW = '''This pull request changes code that no independent reviewer has pass
 3. The plugin records its verdict when it finishes. A later change to code needs a new pass over the new commits.
 
 Then re-run this, and tell the user in a line or two what the review found.'''
-
-
-class Refusal(Exception):
-    pass
 
 
 class GitFailed(Exception):
@@ -80,133 +74,6 @@ def must(cwd, *args):
     return done.stdout
 
 
-def option(words, *names):
-    for i, word in enumerate(words):
-        name, eq, value = word.partition('=')
-        if name in names:
-            return value if eq else ''.join(words[i + 1:i + 2])
-        for short in names:
-            if len(short) == 2 and word.startswith(short) and len(word) > 2 and not word.startswith('--'):
-                return word[2:]
-    return None
-
-
-def request(cwd, base=None, head=None, pushed=False):
-    return dict(cwd=cwd, base=base, head=head, pushed=pushed)
-
-
-def look_up(cwd, repo, number):
-    path = 'repos/%s/pulls/%s' % (repo, number)
-    done = subprocess.run(['gh', 'api', path], cwd=cwd, capture_output=True, text=True, timeout=20)
-    if done.returncode:
-        raise Refusal('PR gate: cannot look up pull request %s: %s' % (number, done.stderr.strip()))
-    found = json.loads(done.stdout)
-    return request(cwd, found['base']['ref'], found['head']['ref'], pushed=True)
-
-
-def api_fields(cwd, words):
-    fields = {}
-    for i, word in enumerate(words[:-1]):
-        if word in ('-f', '-F', '--field', '--raw-field'):
-            name, _, value = words[i + 1].partition('=')
-            fields[name] = value
-    source = option(words, '--input')
-    if source:
-        try:
-            with open(os.path.join(cwd or '', source)) as f:
-                fields.update(json.load(f))
-        except (OSError, ValueError):
-            raise Refusal('PR gate: cannot read the branches from --input %s. Pass head and base with -f.' % source)
-    return fields
-
-
-def from_api(cwd, words):
-    text = ' '.join(words)
-    for name in re.findall(r'=@(\S+)', text):
-        path = os.path.join(cwd or '', name)
-        if os.path.isfile(path):
-            with open(path, errors='replace') as f:
-                text += f.read()
-    if 'graphql' in words and MUTATION.search(text):
-        raise Refusal('PR gate: it cannot read the branches from a GraphQL mutation. Use gh pr create, or gh api repos/OWNER/REPO/pulls '
-                      'with -f head= and -f base=.')
-    if not any(PULLS.search(w) for w in words[2:]):
-        return None
-    method = option(words, '-X', '--method')
-    sends = any(w.split('=')[0] in ('-f', '-F', '--field', '--raw-field', '--input') for w in words)
-    if (method or ('POST' if sends else 'GET')).upper() != 'POST':
-        return None
-    fields = api_fields(cwd, words)
-    if not fields.get('head') or not fields.get('base'):
-        raise Refusal('PR gate: name the branches with -f head= and -f base=, so it can check the change.')
-    return request(cwd, fields['base'], fields['head'], pushed=True)
-
-
-def from_gh(cwd, words):
-    repo = None
-    if words[1:2] and words[1].split('=')[0] in ('-R', '--repo'):
-        repo = option(words[1:], '-R', '--repo')
-        words = words[:1] + words[2 if '=' in words[1] else 3:]
-    if '--help' in words or '-h' in words:
-        return None
-    if words[1:3] in (['pr', 'create'], ['pr', 'new'], ['stack', 'submit']):
-        return request(cwd, option(words, '--base', '-B'), option(words, '--head', '-H'))
-    if words[1:3] == ['pr', 'ready'] and '--undo' not in words:
-        found = [re.match(r'(?:https://[^/]+/([^/]+/[^/]+)/pull/)?(\d+)$', w) for w in words[3:]]
-        found = [f for f in found if f]
-        if not found:
-            raise Refusal('PR gate: name the pull request by number, gh pr ready NUMBER, so it can look up the branches.')
-        return look_up(cwd, found[0][1] or option(words, '-R', '--repo') or repo or '{owner}/{repo}', found[0][2])
-    if words[1:2] == ['api']:
-        return from_api(cwd, words)
-    return None
-
-
-def from_shell(command, cwd):
-    moved = False
-    try:
-        found = list(commands(command, cwd))
-    except Unparsed as error:
-        if LOOKS_LIKE_PR.search(command):
-            raise Refusal('PR gate: it cannot read this command (%s). Open the pull request in a command of its own.' % error)
-        return
-    for folder, words in found:
-        if words[0] == 'git':
-            verb = next((w for i, w in enumerate(words[1:], 1) if not w.startswith('-') and words[i - 1] not in ('-C', '-c')), '')
-            moved = moved or verb in MOVES_HEAD
-        text = ' '.join(words)
-        if words[0] in ('curl', 'wget') and (
-                MUTATION.search(text) or any(PULLS.search(w) for w in words) and re.search(r' (-d|-X ?POST|--data|--json|--request[ =]POST|--post)', text)) \
-                or words[:2] == ['hub', 'pull-request']:
-            raise Refusal('PR gate: it cannot read the branches from this command. Use gh pr create, or gh api repos/OWNER/REPO/pulls '
-                          'with -f head= and -f base=.')
-        wanted = from_gh(folder, words) if words[0] == 'gh' else None
-        if wanted:
-            if moved:
-                raise Refusal('PR gate: this command changes the branch before it opens the pull request, so what it opens cannot be '
-                              'checked yet. Run the git part first, then open the pull request in a call of its own.')
-            yield wanted
-
-
-def from_mcp(tool, fields, cwd):
-    repo = '%s/%s' % (fields.get('owner'), fields.get('repo'))
-    if re.search(r'__update', tool):
-        if fields.get('draft') is not False:
-            return
-        number = next((fields[k] for k in ('pullNumber', 'pull_number', 'number') if k in fields), None)
-        if not number:
-            raise Refusal('PR gate: cannot tell which pull request %s marks ready.' % tool)
-        yield look_up(cwd, repo, number)
-        return
-    if not fields.get('head') or not fields.get('base'):
-        raise Refusal('PR gate: %s must name the head and base branches, so the change can be checked.' % tool)
-    remotes = re.findall(r'\S+\t(\S+) \(fetch\)', must(cwd, 'remote', '-v').decode()) if in_repo(cwd) else []
-    names = {re.sub(r'(\.git)?/*$', '', url).split('/')[-1].lower() for url in remotes}
-    if str(fields.get('repo')).lower() not in names:
-        raise Refusal('PR gate: %s is not a checkout of %s, so the change cannot be checked. cd into its checkout and try again.' % (cwd, repo))
-    yield request(cwd, fields['base'], fields['head'], pushed=True)
-
-
 def in_repo(cwd):
     return bool(cwd and os.path.isdir(cwd) and git(cwd, 'rev-parse', '--absolute-git-dir'))
 
@@ -215,19 +82,41 @@ def resolve(cwd, name):
     return git(cwd, 'rev-parse', '--verify', '--quiet', name + '^{commit}')
 
 
-def commit(cwd, name):
-    return resolve(cwd, 'refs/remotes/origin/' + name) or resolve(cwd, name)
+def remotes(cwd):
+    found = re.findall(r'^(\S+)\t(\S+) \(fetch\)', must(cwd, 'remote', '-v').decode(), re.M)
+    return {name: re.sub(r'(\.git)?/*$', '', url).lower().replace(':', '/').split('/')[-2:] for name, url in found}
 
 
-def pushed_tip(cwd, branch):
-    remote = git(cwd, 'config', 'branch.%s.remote' % branch) or 'origin'
-    line = must(cwd, 'ls-remote', remote, 'refs/heads/' + branch).decode()
+def remote_for(cwd, repo):
+    found = remotes(cwd)
+    if not repo:
+        return 'upstream' if 'upstream' in found else 'origin'
+    wanted = repo.lower().split('/')
+    for same in (lambda r: r == wanted, lambda r: r[-1] == wanted[-1]):
+        for name, remote in found.items():
+            if same(remote):
+                return name
+    raise Refusal('PR gate: %s is not a checkout of %s, so the change cannot be checked. cd into its checkout, in a call of its own, '
+                  'and try again.' % (cwd, repo))
+
+
+def remote_tip(cwd, remote, ref, missing):
+    line = must(cwd, 'ls-remote', remote, ref).decode()
     if not line:
-        raise Refusal('PR gate: %s is not on %s yet. Push it first.' % (branch, remote))
+        raise Refusal('PR gate: %s' % missing)
     tip = resolve(cwd, line.split('\t')[0])
     if not tip:
-        raise Refusal('PR gate: %s on %s has commits that are not here. Fetch them first.' % (branch, remote))
+        raise Refusal('PR gate: %s on %s has commits that are not here. Fetch them first: git fetch %s %s' % (ref, remote, remote, ref))
     return tip
+
+
+def pushed_tip(cwd, remote, head):
+    owner, _, branch = head.rpartition(':')
+    if owner:
+        remote = next((name for name, r in remotes(cwd).items() if r[0] == owner.lower()), None)
+        if not remote:
+            raise Refusal('PR gate: no git remote here belongs to %s, so %s cannot be checked. Add one and fetch it.' % (owner, head))
+    return remote_tip(cwd, remote, 'refs/heads/' + branch, '%s is not on %s yet. Push it first.' % (branch, remote))
 
 
 def parse_config(text, where):
@@ -274,67 +163,92 @@ def fingerprint(cwd, start, end, code):
     return hashlib.sha256(b'\n'.join(lines)).hexdigest() if diff else ''
 
 
-def change(cwd, base=None, head=None, pushed=False):
+def change(cwd, base, head, repo, number, pushed):
     if not in_repo(cwd):
         raise Refusal('PR gate: cannot tell which repository this pull request is for. cd to a plain path inside its checkout, in a call of its own.')
-    branch = (head or '').split(':')[-1]
+    remote = remote_for(cwd, repo)
     current = git(cwd, 'branch', '--show-current')
-    if pushed:
-        end = pushed_tip(cwd, branch)
+    branch = (head or '').split(':')[-1] or current
+    if number:
+        end = remote_tip(cwd, remote, 'refs/pull/%s/head' % number, '%s has no pull request %s.' % (remote, number))
+        named = must(cwd, 'for-each-ref', '--points-at', end, '--format=%(refname:short)', 'refs/heads').decode().split()
+        branch = current if current in named else ''.join(named[:1])
+    elif pushed:
+        end = pushed_tip(cwd, remote, head or current)
     else:
-        end = resolve(cwd, branch or 'HEAD') or commit(cwd, branch)
-    base = base or git(cwd, 'config', 'branch.%s.gh-merge-base' % (branch or current))
-    base = base or (git(cwd, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD') or 'origin/main').split('/', 1)[1]
-    tip = commit(cwd, base)
+        end = resolve(cwd, branch if head else 'HEAD')
+    base = base or git(cwd, 'config', 'branch.%s.gh-merge-base' % branch)
+    base = base or (git(cwd, 'symbolic-ref', '--short', 'refs/remotes/%s/HEAD' % remote) or remote + '/main').split('/', 1)[1]
+    tip = resolve(cwd, 'refs/remotes/%s/%s' % (remote, base)) or resolve(cwd, base)
     start = tip and end and git(cwd, 'merge-base', tip, end)
     if not start:
-        raise Refusal('PR gate: cannot compare %s with its base %s here. Fetch it, or name the base with --base.' % (branch or 'HEAD', base))
+        raise Refusal('PR gate: cannot compare %s with its base %s here. Fetch both, or name the base branch.' % (branch or 'HEAD', base))
     config = load_config(cwd, tip, end)
     code = excluded(DOCS + config['exempt'])
     counts = must(cwd, 'diff', '--numstat', start, end, '--', *excluded(DOCS + TESTS + config['exempt'])).decode(errors='replace')
-    return dict(cwd=cwd, base=base, tip=tip, start=start, end=end, config=config, code=code, head=head,
-                branch=branch or current or end[:12], here=branch in ('', current),
+    options = ''.join(' --%s %s' % (k, shlex.quote(v)) for k, v in (('base', base), ('head', head), ('repo', repo)) if v)
+    return dict(cwd=cwd, tip=tip, start=start, end=end, config=config, code=code, options=options, branch=branch or end[:12],
                 added=sum(int(n) for n in re.findall(r'^(\d+)\t', counts, re.M)), patch=fingerprint(cwd, start, end, code))
 
 
-def log_path(cwd):
+def load(path):
+    if not os.path.exists(path):
+        return []
+    with open(path) as f:
+        return [json.loads(line) for line in f]
+
+
+def append(path, **fields):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, 'a') as f:
+        f.write(json.dumps(fields) + '\n')
+
+
+def records_path(cwd):
     folder = must(cwd, 'rev-parse', '--git-common-dir').decode().strip()
     return os.path.join(os.path.realpath(os.path.join(cwd, folder)), 'pr-gate.jsonl')
 
 
-def entries(cwd, *kinds):
-    if not os.path.exists(log_path(cwd)):
-        return []
-    with open(log_path(cwd)) as f:
-        return [e for e in map(json.loads, f) if e['kind'] in kinds]
+def record(cwd, kind, **fields):
+    append(records_path(cwd), kind=kind, time=time.strftime('%Y-%m-%d %H:%M'), **fields)
 
 
-def log(cwd, kind, **fields):
-    with open(log_path(cwd), 'a') as f:
-        f.write(json.dumps(dict(kind=kind, time=time.strftime('%Y-%m-%d %H:%M'), **fields)) + '\n')
+def passes(c, kind):
+    latest = {}
+    for i, e in enumerate(load(records_path(c['cwd']))):
+        if e['kind'] == kind:
+            latest[e['start'], e['end']] = i, e.get('verdict', 'pass')
+    single = {span: i for span, (i, verdict) in latest.items() if verdict == 'pass'}
+    joined, queue = dict(single), list(single)
+    for start, middle in queue:
+        for (after, end), i in single.items():
+            if after == middle and (start, end) not in joined:
+                joined[start, end] = max(joined[start, middle], i)
+                queue.append((start, end))
+    failed = max((i for (_, end), (i, verdict) in latest.items() if verdict != 'pass' and end == c['end']), default=-1)
+    return sorted(joined.items(), key=lambda found: -found[1]), failed
 
 
-def covering(c, kind):
-    for e in reversed(entries(c['cwd'], kind)[-30:]):
-        if (e['start'], e['end']) == (c['start'], c['end']):
-            return e
-        if resolve(c['cwd'], e['start']) and resolve(c['cwd'], e['end']) and fingerprint(c['cwd'], e['start'], e['end'], c['code']) == c['patch']:
-            return e
-    return None
+def covered(c, kind):
+    found, failed = passes(c, kind)
+    for (start, end), i in found[:40]:
+        if i > failed and ((start, end) == (c['start'], c['end']) or resolve(c['cwd'], start) and resolve(c['cwd'], end)
+                           and fingerprint(c['cwd'], start, end, c['code']) == c['patch']):
+            return True
+    return False
 
 
 def earlier(c, kind):
-    for e in reversed(entries(c['cwd'], kind)[-30:]):
-        if e['start'] == c['start'] and e.get('verdict', 'pass') == 'pass' and git(
-                c['cwd'], 'merge-base', '--is-ancestor', e['end'], c['end']) is not None:
-            return e
+    for (start, end), _ in passes(c, kind)[0]:
+        if start == c['start'] and end != c['end'] and git(c['cwd'], 'merge-base', '--is-ancestor', end, c['end']) is not None:
+            return end
     return None
 
 
 def refusal(wanted, model):
     c = change(**wanted)
     config = c['config']
-    if c['here'] and must(c['cwd'], 'status', '--porcelain', '--untracked-files=no', '--', *c['code']):
+    if not wanted['pushed'] and not wanted['head'] and must(c['cwd'], 'status', '--porcelain', '--untracked-files=no', '--', *c['code']):
         return 'PR gate: there are uncommitted changes to code, which no check has seen. Commit or undo them, then re-run this.'
     if not c['patch']:
         return None
@@ -342,25 +256,20 @@ def refusal(wanted, model):
     if minimum and c['added'] >= minimum and not alternatives.latest(c['cwd'], c['branch'], 'choice'):
         return BUILD % dict(added=c['added'], cwd=c['cwd'], script=shlex.quote(alternatives.__file__), start=c['start'][:12],
                             end=c['end'][:12], branch=shlex.quote(c['branch']), model=shlex.quote(model))
-    if config['simplify'] and not covering(c, 'simplify'):
+    if config['simplify'] and not covered(c, 'simplify'):
         before = earlier(c, 'simplify')
-        options = '--base ' + shlex.quote(c['base']) + (' --head ' + shlex.quote(c['head']) if c['head'] else '')
         return SIMPLIFY % dict(
-            stale=before and ' The recorded run stopped at %s: go over the new commits only.' % before['end'][:12] or '',
-            start=(before or c)['end' if before else 'start'][:12], end=c['end'][:12], cwd=c['cwd'],
-            gate=shlex.quote(os.path.abspath(__file__)), options=options)
-    review = config['review'] and covering(c, 'review')
-    if config['review'] and (not review or review['verdict'] != 'pass'):
+            stale=' The recorded run stopped at %s: go over the new commits only.' % before[:12] if before else '',
+            start=(before or c['start'])[:12], end=c['end'][:12], cwd=c['cwd'],
+            gate=shlex.quote(os.path.abspath(__file__)), options=c['options'])
+    if config['review'] and not covered(c, 'review'):
         before = earlier(c, 'review')
-        stale = ''
-        if review:
+        stale = ' The last pass stopped at %s, so only the commits after it need a review.' % before[:12] if before else ''
+        if passes(c, 'review')[1] >= 0:
             stale = ' The last review of it found problems that need fixing.'
-        elif before:
-            stale = ' The last pass stopped at %s, so only the commits after it need a review.' % before['end'][:12]
         guide = config['review_guide']
         return REVIEW % dict(
-            stale=stale, reviewer=REVIEWER, cwd=c['cwd'],
-            range='%s..%s' % ((before['end'] if before else c['start'])[:12], c['end'][:12]),
+            stale=stale, reviewer=REVIEWER, cwd=c['cwd'], range='%s..%s' % ((before or c['start'])[:12], c['end'][:12]),
             guide=" Tell it to follow this repository's guide too: git show %s:%s" % (c['tip'][:12], guide) if guide else '')
     return None
 
@@ -381,10 +290,32 @@ def before_tool(event):
             'hookEventName': 'PreToolUse', 'permissionDecision': 'deny', 'permissionDecisionReason': str(refused)}}
 
 
+def runs_path():
+    return os.path.join(alternatives.config_dir(), 'pr-gate-runs.jsonl')
+
+
+def note_run(cwd):
+    append(runs_path(), id=time.time_ns(), cwd=os.path.realpath(cwd))
+
+
+def top_level(cwd):
+    return in_repo(cwd) and os.path.realpath(git(cwd, 'rev-parse', '--show-toplevel') or cwd)
+
+
+def unrecorded_run(cwd):
+    top = top_level(cwd)
+    used = {e.get('run') for e in load(records_path(cwd))}
+    for run in reversed(load(runs_path())):
+        fresh = run['id'] not in used and time.time_ns() - run['id'] < DAY * 10 ** 9
+        if fresh and (top_level(run['cwd']) or top.startswith(run['cwd'].rstrip('/') + '/') and top) == top:
+            return run['id']
+    return None
+
+
 def skill_started(event):
     name = event.get('command_name') or (event.get('tool_input') or {}).get('skill') or ''
-    if name.split(':')[-1] == 'simplify' and in_repo(event['cwd']):
-        log(event['cwd'], 'simplify-started')
+    if name.split(':')[-1] == 'simplify':
+        note_run(event['cwd'])
 
 
 def after_review(event):
@@ -406,8 +337,7 @@ def after_review(event):
             return {'decision': 'block', 'reason': 'The PR gate cannot record this review: %s. Give your full report again, ending with:\n\n'
                     'REVIEWED /path/to/checkout START..END\nVERDICT: pass or fail' % problem}
         return {'systemMessage': 'PR gate: the review was not recorded, because %s.' % problem}
-    before = next((e for e in reversed(entries(cwd, 'review')) if e['verdict'] == 'pass' and e['end'] == start), None)
-    log(cwd, 'review', start=before['start'] if before else start, end=end, verdict=verdicts[-1])
+    record(cwd, 'review', start=start, end=end, verdict=verdicts[-1])
     return None
 
 
@@ -438,31 +368,43 @@ def run(start, end):
         'worse. Then clean up what it missed. %s Keep going until the tests pass and you have nothing left to fix.' % (
             start, end, limits), '--no-session-persistence')
     print('Second pass:\n\n%s' % second['result'])
-    log(cwd, 'simplify-started')
+    note_run(cwd)
 
 
-def record(summary, *options):
+def here(options):
+    flags = parse(options, OPTIONS)[1]
+    return request(os.getcwd(), *(flags.get(name, [None])[-1] for name in ('base', 'head', 'repo')))
+
+
+def done(summary, *options):
     with open(summary) as f:
         text = f.read()
     if not text.strip():
         sys.exit('%s is empty; say what /simplify changed' % summary)
-    try:
-        c = change(os.getcwd(), option(options, '--base'), option(options, '--head'))
-    except Refusal as error:
-        sys.exit(str(error))
-    runs = entries(c['cwd'], 'simplify-started', 'simplify')
-    if not runs or runs[-1]['kind'] != 'simplify-started':
-        sys.exit('/simplify has not run since the last one was recorded. Invoke the simplify skill with the Skill tool first.')
-    log(c['cwd'], 'simplify', start=c['start'], end=c['end'], summary=text)
+    c = change(**here(options))
+    run = unrecorded_run(c['cwd'])
+    if not run:
+        sys.exit('/simplify has not run in %s since the last run was recorded. cd there in a call of its own, then invoke the simplify '
+                 'skill with the Skill tool.' % c['cwd'])
+    record(c['cwd'], 'simplify', start=c['start'], end=c['end'], run=run, summary=text)
     print('simplify run recorded for %s..%s' % (c['start'][:12], c['end'][:12]))
 
 
+def check(*options):
+    print(refusal(here(options), 'opus') or 'Nothing is left to do before opening the pull request.')
+
+
 if __name__ == '__main__':
-    if len(sys.argv) == 1:
-        hook()
-    elif sys.argv[1] == 'run' and len(sys.argv) == 4:
-        run(*sys.argv[2:])
-    elif sys.argv[1] == 'done' and len(sys.argv) > 2:
-        record(*sys.argv[2:])
-    else:
-        sys.exit('usage: pr_gate.py run START END | done SUMMARY [--base BRANCH] [--head BRANCH]')
+    try:
+        if len(sys.argv) == 1:
+            hook()
+        elif sys.argv[1] == 'check':
+            check(*sys.argv[2:])
+        elif sys.argv[1] == 'run' and len(sys.argv) == 4:
+            run(*sys.argv[2:])
+        elif sys.argv[1] == 'done' and len(sys.argv) > 2:
+            done(*sys.argv[2:])
+        else:
+            sys.exit('usage: pr_gate.py check [OPTIONS] | run START END | done SUMMARY [OPTIONS]\noptions: --base BRANCH --head BRANCH --repo OWNER/REPO')
+    except Refusal as refused:
+        sys.exit(str(refused))

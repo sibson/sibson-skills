@@ -58,9 +58,12 @@ def claude(cwd, model, prompt, *options):
     return result
 
 
+def config_dir():
+    return os.environ.get('CLAUDE_CONFIG_DIR') or os.path.expanduser('~/.claude')
+
+
 def log_path():
-    config = os.environ.get('CLAUDE_CONFIG_DIR') or os.path.expanduser('~/.claude')
-    return os.environ.get('ALTERNATIVES_LOG') or os.path.join(config, 'alternatives.jsonl')
+    return os.environ.get('ALTERNATIVES_LOG') or os.path.join(config_dir(), 'alternatives.jsonl')
 
 
 def entries():

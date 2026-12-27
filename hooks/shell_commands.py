@@ -44,6 +44,15 @@ class Parser:
             return ['(', *self.backticks(), ')']
         return None
 
+    def ansi(self):
+        start = self.at = self.at + 1
+        while self.at < len(self.text):
+            if self.text[self.at] == "'":
+                self.at += 1
+                return re.sub(r'\\(.)', r'\1', self.text[start:self.at - 1], flags=re.S)
+            self.at += 2 if self.text[self.at] == '\\' else 1
+        raise Unparsed('unbalanced quoting')
+
     def double(self, items):
         word = ''
         while self.at < len(self.text):
@@ -73,17 +82,20 @@ class Parser:
         return '\n'.join(lines)
 
     def items(self, nested=False):
-        items, words, word, pending, depth = [], [], None, [], 0
+        items, words, word, pending, depth, target = [], [], None, [], 0, False
 
         def end_word():
-            nonlocal word
+            nonlocal word, target
             if word is not None:
-                words.append(word)
+                if not target:
+                    words.append(word)
+                target = False
             word = None
 
         def end_command():
-            nonlocal words
+            nonlocal words, target
             end_word()
+            target = False
             if words:
                 items.append(words)
             words = []
@@ -101,6 +113,10 @@ class Parser:
                 self.at += 1
                 if following != '\n':
                     word = (word or '') + following
+            elif c == '$' and self.text.startswith("'", self.at):
+                word = (word or '') + self.ansi()
+            elif c == '$' and self.text.startswith('"', self.at):
+                word = word or ''
             elif c == "'":
                 word = (word or '') + self.until("'")
             elif c == '"':
@@ -113,6 +129,7 @@ class Parser:
                     self.at = len(self.text)
             elif self.text.startswith('<<<', self.at - 1):
                 end_word()
+                words.append('-c')
                 self.at += 2
             elif self.text.startswith('<<', self.at - 1):
                 end_word()
@@ -120,16 +137,30 @@ class Parser:
                 if not found:
                     raise Unparsed('unreadable heredoc')
                 self.at = found.end()
-                pending.append((words, next(g for g in found.groups()[1:] if g is not None), bool(found.group(1))))
+                pending.append((len(items), found))
             elif c == '\n':
                 end_command()
-                for owner, delimiter, tabs in pending:
-                    body = self.heredoc(delimiter, tabs)
-                    if any(os.path.basename(w) in SHELLS for w in owner):
+                for first, found in pending:
+                    tabs, *quoted, plain = found.groups()
+                    body = self.heredoc(next(g for g in (*quoted, plain) if g is not None), tabs)
+                    if any(os.path.basename(w) in SHELLS for command in items[first:] for w in command):
                         items += ['(', *Parser(body).items(), ')']
+                    elif plain and not found.group(0).lstrip('<- \t').startswith('\\'):
+                        Parser(body.replace('"', '') + '"').double(items)
                 pending = []
-            elif c == '&' and self.text[self.at - 2:self.at - 1] in ('<', '>'):
-                word = (word or '') + c
+            elif c in '<>' and self.text.startswith('(', self.at):
+                self.at += 1
+                items += ['(', *self.items(nested=True), ')']
+                word = (word or '') + '$'
+            elif c in '<>':
+                if word and word.isdigit():
+                    word = None
+                end_word()
+                while self.text[self.at:self.at + 1] in ('<', '>', '&', '|'):
+                    self.at += 1
+                target = True
+            elif c == '&' and self.text.startswith('>', self.at):
+                end_word()
             elif c in ';&|':
                 end_command()
             elif c == '(':
@@ -151,6 +182,8 @@ class Parser:
 
 
 def unwrap(words):
+    if words[:1] == ['function']:
+        words = words[2:]
     while words and (words[0] in KEYWORDS or re.match(r'\w+\+?=', words[0])):
         words = words[1:]
     if words and os.path.basename(words[0]) in WRAPPERS:

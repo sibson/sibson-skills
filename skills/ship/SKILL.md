@@ -33,7 +33,11 @@ One-line subject. Body only when the *why* is non-obvious — and then it carrie
 
 Skip this step and the next for a doc-only diff.
 
-If the diff adds 10 or more source lines, the gate asks for an alternative build before this. Try step 8 now to get its instructions, and follow them first.
+See what the gate will ask for, adding `--base BRANCH` if the PR does not target the default branch:
+
+    python3 "${CLAUDE_PLUGIN_ROOT}/hooks/pr_gate.py" check
+
+If it asks for an alternative build, do that first. If it cannot run, tell the user the gate is not working, and carry on with the steps here.
 
 Invoke the `simplify` skill on the diff against the base branch. Read each edit it makes and undo any that changes behaviour, weakens a test or reverses a deliberate choice. Repeat step 3 and commit the rest on its own. Then record the run with the `done` command from the gate's message.
 
