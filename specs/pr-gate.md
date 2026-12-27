@@ -21,7 +21,9 @@ has been through, in this order:
 1. **An alternative build**, when it adds 10 or more source lines outside
    tests. `hooks/alternatives.py` has a separate session rebuild the change
    without its main part, so the user can choose between two designs. Decided
-   once per branch. `alternatives.py stats` reports how past builds turned out.
+   once for a change: the decision counts for its branch, and for any range that
+   holds the commit it was made at. `alternatives.py stats` reports how past
+   builds turned out.
 2. **`/simplify`**.
 3. **An independent review** by the plugin's `pr-reviewer` agent.
 
@@ -42,7 +44,8 @@ git directory, so worktrees share it. The gate compares a hash of that range's
 code diff with the hash of the pull request's. Line numbers are left out, so
 docs commits and a clean rebase keep the record; any change to code does not.
 A range that starts where a pass ended is also recorded joined to it, so after a
-pass only the later commits need another. The newest record of a change decides.
+pass only the later commits need another. The newest record of a change decides. Beyond the 50
+newest ranges only an exact match counts, which keeps the check quick.
 
 `done` needs a start of `/simplify` in the same worktree since the last `done`. A
 session above the checkout has to `cd` into it first.

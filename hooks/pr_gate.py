@@ -184,10 +184,7 @@ def change(cwd, base, head, repo, number):
         end = pushed_tip(cwd, remote, head)
     else:
         end = resolve(cwd, 'HEAD')
-    heads = must(cwd, 'for-each-ref', '--points-at', end, '--format=%(refname:short)', 'refs/heads').decode().split() if end else []
-    named = (head or '').split(':')[-1]
-    branches = [b for b in (current if current in heads else '', named, *heads) if b]
-    branch = named or (branches or [current])[0]
+    branch = (head or '').split(':')[-1] or (current if end == resolve(cwd, 'HEAD') else '')
     base = base or git(cwd, 'config', 'branch.%s.gh-merge-base' % branch)
     base = base or (git(cwd, 'symbolic-ref', '--short', 'refs/remotes/%s/HEAD' % remote) or remote + '/main').split('/', 1)[1]
     tip = resolve(cwd, 'refs/remotes/%s/%s' % (remote, base)) or resolve(cwd, base)
@@ -198,7 +195,7 @@ def change(cwd, base, head, repo, number):
     code = excluded(DOCS + config['exempt'])
     counts = must(cwd, 'diff', '--numstat', start, end, '--', *excluded(DOCS + TESTS + config['exempt'])).decode(errors='replace')
     options = ''.join(' --%s %s' % (k, shlex.quote(v)) for k, v in (('base', base), ('repo', repo)) if v)
-    return dict(cwd=cwd, tip=tip, start=start, end=end, config=config, code=code, options=options, branches=branches or [end[:12]],
+    return dict(cwd=cwd, tip=tip, start=start, end=end, config=config, code=code, options=options, branch=branch or end[:12],
                 added=sum(int(n) for n in re.findall(r'^(\d+)\t', counts, re.M)), patch=fingerprint(cwd, start, end, code))
 
 
@@ -241,7 +238,7 @@ def verdict(c, kind):
 
 
 def earlier(c, kind):
-    for start, end in passes(c['cwd'], kind):
+    for start, end in passes(c['cwd'], kind)[:RECENT]:
         if start == c['start'] and end != c['end'] and git(c['cwd'], 'merge-base', '--is-ancestor', end, c['end']) is not None:
             return end
     return None
@@ -266,9 +263,9 @@ def refusal(wanted, model):
 def needed(c, model):
     config = c['config']
     minimum = config['alternative_min_lines']
-    if minimum and c['added'] >= minimum and not any(alternatives.latest(c['cwd'], b, 'choice') for b in c['branches']):
+    if minimum and c['added'] >= minimum and not alternatives.decided(c['cwd'], c['branch'], c['start'], c['end']):
         return BUILD % dict(added=c['added'], cwd=c['cwd'], script=shlex.quote(alternatives.__file__), start=c['start'][:12],
-                            end=c['end'][:12], branch=shlex.quote(c['branches'][0]), model=shlex.quote(model))
+                            end=c['end'][:12], branch=shlex.quote(c['branch']), model=shlex.quote(model))
     if config['simplify'] and verdict(c, 'simplify') != 'pass':
         before = earlier(c, 'simplify')
         return SIMPLIFY % dict(

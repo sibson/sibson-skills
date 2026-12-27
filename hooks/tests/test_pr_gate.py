@@ -47,7 +47,8 @@ class Base(unittest.TestCase):
     def decide(self, branch):
         os.makedirs(os.path.dirname(self.log), exist_ok=True)
         with open(self.log, 'a') as f:
-            f.write(json.dumps({'repo': os.path.join(self.repo, '.git'), 'branch': branch, 'choice': 'skipped'}) + '\n')
+            f.write(json.dumps({'repo': os.path.join(self.repo, '.git'), 'branch': branch, 'choice': 'skipped',
+                                'commit': self.git('rev-parse', 'HEAD').strip()}) + '\n')
 
     def git(self, *args):
         return subprocess.run(['git', *args], cwd=self.repo, env=ENV, check=True, capture_output=True, text=True).stdout
@@ -359,6 +360,7 @@ class TestShellRoutes(Base):
         self.assertIsNone(self.reason('git push && gh pr create --fill'))
 
     def test_a_draft_marked_ready(self):
+        self.decide('feature')
         self.git('push', '-q', 'origin', 'feature:refs/pull/5/head')
         ready = ('gh pr ready 5 -R o/project', 'gh pr -R o/project ready 5', 'gh pr ready https://github.com/o/project/pull/5',
                  'gh pr ready 5 2>&1 | tail -3', 'gh pr ready 5 > /dev/null')
@@ -372,6 +374,7 @@ class TestShellRoutes(Base):
         self.assertIsNone(self.reason('gh pr ready 5'))
 
     def test_a_pushed_commit_that_is_not_checked_out(self):
+        self.decide('feature')
         self.git('push', '-q', 'origin', 'feature:refs/pull/5/head')
         self.git('checkout', '-q', 'main')
         for command in ('gh pr ready 5', 'gh pr create --head feature'):
@@ -387,15 +390,17 @@ class TestShellRoutes(Base):
         self.git('push', '-q', 'origin', 'feature:remote-name', 'feature:release')
         self.git('fetch', '-q')
         self.git('config', 'branch.feature.gh-merge-base', 'release')
+        self.decide('remote-name')
         self.assertIsNone(self.reason('gh pr create'))
         self.assertIn('/simplify', self.reason('gh pr create --head remote-name'))
 
     def test_a_branch_pushed_under_another_name(self):
         self.git('push', '-q', 'origin', 'feature:remote-name')
+        self.decide('remote-name')
         for command in ('gh pr create --head remote-name', 'gh pr create --head o:remote-name'):
             self.assertIn('/simplify', self.reason(command))
         self.git('checkout', '-q', '--detach')
-        self.assertIn('/simplify', self.reason('gh pr create --head feature'))
+        self.assertIn('/simplify', self.reason('gh pr create --head remote-name'))
         self.both()
         self.assertIsNone(self.reason('gh pr create --head remote-name'))
 
@@ -539,6 +544,25 @@ class TestAlternative(Base):
         self.simplify()
         self.commit({'more.py': CODE})
         self.assertNotIn('alternatives.py', self.reason())
+
+    def test_a_decision_follows_the_commit(self):
+        self.commit({'new.py': CODE})
+        self.assertEqual(subprocess.run([sys.executable, os.path.join(HOOKS, 'alternatives.py'), 'decide', 'feature', 'skipped', 'test'],
+                                        cwd=self.repo, env=self.env).returncode, 0)
+        self.both()
+        self.git('push', '-q', 'origin', 'feature:refs/pull/5/head')
+        self.git('tag', 'feature')
+        self.assertIsNone(self.reason())
+        self.git('branch', '-m', 'better-name')
+        self.assertIsNone(self.reason())
+        self.git('commit', '-q', '--allow-empty', '-m', 'not pushed')
+        self.assertIsNone(self.reason('gh pr ready 5'))
+        self.git('checkout', '-q', 'main')
+        self.git('branch', '-q', '-D', 'better-name')
+        self.assertIsNone(self.reason('gh pr ready 5'))
+        self.git('checkout', '-q', '-b', 'unrelated')
+        self.commit({'other.py': CODE})
+        self.assertIn('alternatives.py build', self.reason())
 
     def test_small_changes_tests_and_deletions_do_not_need_one(self):
         for files in ({'new.py': 'one = 1\n' * 9}, {'tests/unit/data.py': CODE, 'test_a.py': CODE}, {'app.py': ''}):

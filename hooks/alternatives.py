@@ -96,8 +96,14 @@ def log(cwd, branch, **fields):
 
 
 def latest(cwd, branch, field):
-    found = [e for e in entries() if key(cwd, branch).items() <= e.items() and field in e]
+    wanted = key(cwd, branch).items()
+    found = [e for e in entries() if wanted <= e.items() and field in e]
     return found[-1] if found else None
+
+
+def decided(cwd, branch, start, end):
+    repo, commits = common_dir(cwd), must(cwd, 'rev-list', '%s..%s' % (start, end)).split()
+    return any('choice' in e and e['repo'] == repo and (e['branch'] == branch or e.get('commit') in commits) for e in entries())
 
 
 def build(start, end, branch, model):
@@ -128,7 +134,7 @@ def decide(branch, choice, reason):
     cwd = os.getcwd()
     if choice != 'skipped' and not latest(cwd, branch, 'recommended'):
         sys.exit('No alternative was built for %s; run build first, or decide skipped' % branch)
-    log(cwd, branch, choice=choice, reason=reason)
+    log(cwd, branch, choice=choice, reason=reason, commit=must(cwd, 'rev-parse', 'HEAD'))
 
 
 def stats():
