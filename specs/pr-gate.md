@@ -22,7 +22,7 @@ has been through, in this order:
    tests. `hooks/alternatives.py` has a separate session rebuild the change
    without its main part, so the user can choose between two designs. Decided
    once for a change: the decision counts for its branch, and for any range that
-   holds the commit it was made at. `alternatives.py stats` reports how past
+   holds the commit it was made for. `alternatives.py stats` reports how past
    builds turned out.
 2. **`/simplify`**.
 3. **An independent review** by the plugin's `pr-reviewer` agent.

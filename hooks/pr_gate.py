@@ -32,9 +32,9 @@ BUILD = '''This pull request adds %(added)d source lines, and no alternative to 
 
 3. Compare them yourself; the builder tends to prefer its own. Show the user the alternative only if one version has something structural that the other does without: duplicated logic, extra state, or our own version of something a library or this repository already has. Fewer lines is not enough.
 4. If it is worth showing, give the core of each side by side as code, the differences in behaviour and your recommendation, then ask which to keep and wait for the answer. If they want the alternative or parts of it, bring that over in a commit of its own. If it is not worth showing, tell the user in one line why you dropped it, with the git diff command that shows it.
-5. Record the outcome. original, alternative or mix is what the user chose; dropped means you did not show it; skipped means there is no design to compare, such as generated or moved code, or the build cannot run here, and you tell the user which:
+5. Record the outcome. original, alternative or mix is what the user chose; dropped means you did not show it; skipped means there is no design to compare, such as generated or moved code, or the build cannot run here, and you tell the user which. Run this from %(cwd)s:
 
-    python3 %(script)s decide %(branch)s original|alternative|mix|dropped|skipped 'REASON'
+    python3 %(script)s decide %(branch)s %(end)s original|alternative|mix|dropped|skipped 'REASON'
 
 Then re-run this. It will ask for /simplify next.'''
 

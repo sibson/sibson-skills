@@ -128,13 +128,14 @@ def build(start, end, branch, model):
     print('%s\n\n%s' % (done['result'], where))
 
 
-def decide(branch, choice, reason):
+def decide(branch, commit, choice, reason):
     if choice not in CHOICES or not reason.strip():
         sys.exit('choice is one of %s, with a reason' % ', '.join(CHOICES))
     cwd = os.getcwd()
+    commit = must(cwd, 'rev-parse', '--verify', commit + '^{commit}')
     if choice != 'skipped' and not latest(cwd, branch, 'recommended'):
         sys.exit('No alternative was built for %s; run build first, or decide skipped' % branch)
-    log(cwd, branch, choice=choice, reason=reason, commit=must(cwd, 'rev-parse', 'HEAD'))
+    log(cwd, branch, choice=choice, reason=reason, commit=commit)
 
 
 def stats():
@@ -160,8 +161,8 @@ def stats():
 
 
 if __name__ == '__main__':
-    commands = {'build': (build, 4), 'decide': (decide, 3), 'stats': (stats, 0)}
+    commands = {'build': (build, 4), 'decide': (decide, 4), 'stats': (stats, 0)}
     command, count = commands.get(''.join(sys.argv[1:2]), (None, 0))
     if not command or len(sys.argv) != 2 + count:
-        sys.exit('usage: alternatives.py build START END BRANCH MODEL | decide BRANCH %s REASON | stats' % '|'.join(CHOICES))
+        sys.exit('usage: alternatives.py build START END BRANCH MODEL | decide BRANCH COMMIT %s REASON | stats' % '|'.join(CHOICES))
     command(*sys.argv[2:])

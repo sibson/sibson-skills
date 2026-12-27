@@ -547,8 +547,12 @@ class TestAlternative(Base):
 
     def test_a_decision_follows_the_commit(self):
         self.commit({'new.py': CODE})
-        self.assertEqual(subprocess.run([sys.executable, os.path.join(HOOKS, 'alternatives.py'), 'decide', 'feature', 'skipped', 'test'],
-                                        cwd=self.repo, env=self.env).returncode, 0)
+        decide = re.search(r'python3 (\S+ decide \S+ \S+) ', self.reason())[1].split()
+        self.git('checkout', '-q', '-b', 'second', 'main')
+        self.commit({'second.py': CODE})
+        self.assertEqual(subprocess.run([sys.executable, *decide, 'skipped', 'test'], cwd=self.repo, env=self.env).returncode, 0)
+        self.assertIn('alternatives.py build', self.reason())
+        self.git('checkout', '-q', 'feature')
         self.both()
         self.git('push', '-q', 'origin', 'feature:refs/pull/5/head')
         self.git('tag', 'feature')
