@@ -31,6 +31,12 @@ Docs and lock files do not count as code, so a change to only those needs none
 of the three. `.txt` files do count, because builds read files such as
 `requirements.txt` and `CMakeLists.txt`.
 
+One review is meant to be the normal case. The gate's message asks for blocking
+findings to be fixed and minor ones to be listed for the user, and the
+reviewer is started only when the gate asks. A review before `/simplify`, or a
+fix for a minor finding after a pass, changes what was passed and starts the
+checks again: one fix in vncdotool took three reviews that way.
+
 ### What counts as proof
 
 | Check | Evidence |

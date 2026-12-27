@@ -1,6 +1,6 @@
 ---
 name: pr-reviewer
-description: Reviews a commit range for bugs before it becomes a pull request, without having seen how it was written. The PR gate records its verdict. Give it the checkout's folder, the range START..END and the requirements.
+description: Reviews a commit range for bugs before it becomes a pull request, without having seen how it was written. The PR gate records its verdict. Start it only when the PR gate asks for it, because edits made after it pass need another review. Give it the checkout's folder, the range START..END and the requirements.
 tools: Read, Grep, Glob, Bash
 ---
 

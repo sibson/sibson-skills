@@ -59,7 +59,7 @@ Then re-run this, and tell the user in a line or two what it changed and what yo
 REVIEW = '''This pull request changes code that no independent reviewer has passed.%(stale)s
 
 1. Commit your work, then start the %(reviewer)s agent with the Agent tool. Give it the folder %(cwd)s, the range %(range)s, and what the change is required to do. Do not give it your view that the change works.%(guide)s
-2. Fix the real problems it finds and commit. If you think a finding is wrong, start it again with your evidence.
+2. Fix the real problems among its blocking findings and commit. Do not fix its minor findings: list them for the user, because a change to code after a pass needs the checks again. If you think a blocking finding is wrong, start it again with your evidence.
 3. The plugin records its verdict when it finishes. A later change to code needs a new pass over the new commits.
 
 Then re-run this, and tell the user in a line or two what the review found.'''
