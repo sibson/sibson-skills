@@ -48,7 +48,8 @@ def claude(cwd, model, prompt, *options):
         sys.exit('There is no claude command here to run the %s session with' % model)
     done = subprocess.run(['claude', '-p', prompt, '--model', model, '--permission-mode', 'auto',
                            '--output-format', 'json', *options],
-                          cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+                          cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                          env=dict(os.environ, PR_STATE_SKIP='1'))
     try:
         result = json.loads(done.stdout)
     except ValueError:

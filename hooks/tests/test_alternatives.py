@@ -13,7 +13,7 @@ git = lambda *a: subprocess.run(['git', *a], check=True, capture_output=True, te
 commits = %r
 with open(%r, 'a') as f:
     f.write(json.dumps({'args': sys.argv[1:], 'refs': git('for-each-ref', '--format=%%(refname)'),
-                        'files': sorted(os.listdir('.'))}) + '\\n')
+                        'files': sorted(os.listdir('.')), 'skip': os.environ.get('PR_STATE_SKIP')}) + '\\n')
 if commits:
     open('other.py', 'w').write('other = 1\\n')
     git('add', '-A')
@@ -54,6 +54,7 @@ class TestBuild(Alternatives):
         with open(self.calls) as f:
             call = json.loads(f.read())
         self.assertEqual(call['files'], ['.git', 'app.py'])
+        self.assertEqual(call['skip'], '1')
         self.assertIn('refs/heads/original', call['refs'])
         self.assertIn('git diff %s original' % self.git('rev-parse', '--short=12', 'main').strip(), call['args'][1])
 
