@@ -185,7 +185,7 @@ def fewer_exclusions(old, new):
         return False
     for config in configs:
         config.get('tool', {}).get('ruff', {}).get('format', {}).pop('exclude', None)
-    before, after = texts[0].splitlines(), texts[1].splitlines()
+    before, after = texts[0].splitlines(True), texts[1].splitlines(True)
     for tag, first, last, _, _ in difflib.SequenceMatcher(None, before, after, autojunk=False).get_opcodes():
         if tag == 'equal':
             continue
@@ -208,7 +208,7 @@ def only_formatting(c, start):
     fields = must(top, 'diff', '--raw', '--no-renames', '--no-abbrev', '-z', start, c['end'], '--', *c['code']).split(b'\0')[:-1]
     for meta, path in zip(fields[::2], fields[1::2]):
         old_mode, new_mode, old, new, status = meta.decode().lstrip(':').split()
-        if status != 'M' or old_mode != new_mode:
+        if status != 'M' or old_mode != new_mode or not old_mode.startswith('100'):
             return False
         if not format_only(top, os.fsdecode(path), *(must(top, 'cat-file', 'blob', blob) for blob in (old, new))):
             return False

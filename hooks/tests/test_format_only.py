@@ -127,6 +127,9 @@ class TestExcludeList(unittest.TestCase):
         old = PYPROJECT.replace('    "a.py",\n    "b.py",\n', '    # keep\n    "a.py", "b.py",\n')
         self.assertFalse(passes(old, old.replace('    # keep\n    "a.py", "b.py",\n', ''), 'pyproject.toml'))
 
+    def test_changed_line_endings_are_gated(self):
+        self.assertFalse(self.passes(PYPROJECT.replace('\n', '\r\n')))
+
     def test_another_setting_is_gated(self):
         self.assertFalse(self.passes(PYPROJECT.replace('100', '120')))
 

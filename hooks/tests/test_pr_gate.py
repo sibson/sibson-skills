@@ -241,6 +241,16 @@ class TestFormatOnly(Base):
         self.commit({'load.py': AFTER})
         self.assertIn('no alternative', self.reason())
 
+    def test_a_moved_submodule_is_gated(self):
+        os.mkdir(os.path.join(self.repo, 'sub'))
+        first, second = (self.git('rev-parse', name).strip() for name in ('main~1', 'main'))
+        self.git('update-index', '--add', '--cacheinfo', '160000,%s,sub' % first)
+        self.git('commit', '-q', '-m', 'add')
+        self.git('push', '-q', 'origin', 'HEAD:main')
+        self.git('update-index', '--cacheinfo', '160000,%s,sub' % second)
+        self.git('commit', '-q', '-m', 'move')
+        self.assertIn('/simplify', self.reason())
+
     def test_a_mode_change_is_gated(self):
         os.chmod(os.path.join(self.repo, 'load.py'), 0o755)
         self.commit({})
