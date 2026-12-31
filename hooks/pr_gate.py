@@ -12,7 +12,6 @@ import sys
 
 import alternatives
 from alternatives import append, claude, common_dir, git, load
-from format_only import format_only
 from pr_routes import Refusal, from_mcp, from_shell, option, request
 
 CONFIG = '.claude/pr-gate.json'
@@ -21,6 +20,7 @@ DOCS = ['**/*.md', '**/*.markdown', '**/*.rst', '**/*.adoc', '**/*.org', '**/*.l
         '**/*-lock.yaml']
 TESTS = ['**/test/**', '**/tests/**', '**/test_*', '**/*_test.*', '**/*.test.*', '**/*.spec.*']
 REVIEWER = 'sibson-skills:pr-reviewer'
+RUFF = 'ruff@0.17.8'
 TIME_LIMIT = 45
 RECENT = 50
 
@@ -163,13 +163,42 @@ def fingerprint(cwd, start, end, code):
     return hashlib.sha256(b'\n'.join(lines)).hexdigest() if diff else ''
 
 
-def only_formatting(cwd, start, end, code):
-    fields = must(cwd, 'diff', '--raw', '--no-renames', '--no-abbrev', '-z', start, end, '--', *code).split(b'\0')[:-1]
+def ruff_format(top, path, source):
+    try:
+        done = subprocess.run(['uvx', RUFF, 'format', '--stdin-filename', path, '-'], cwd=top, input=source, capture_output=True, timeout=15)
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        return None
+    return done.stdout if done.returncode == 0 else None
+
+
+def fewer_exclusions(old, new):
+    try:
+        import tomllib
+        configs = [tomllib.loads(text.decode()) for text in (old, new)]
+    except (ImportError, ValueError):
+        return False
+    before, after = old.splitlines(), new.splitlines()
+    rest = iter(before)
+    listed, kept = (c.get('tool', {}).get('ruff', {}).get('format', {}).pop('exclude', []) for c in configs)
+    return (configs[0] == configs[1] and all(line in rest for line in after)
+            and len(before) - len(after) == len(listed) - len(kept))
+
+
+def format_only(top, path, old, new):
+    if path.endswith(('.py', '.pyi')):
+        before = ruff_format(top, path, old)
+        return before is not None and before == ruff_format(top, path, new)
+    return os.path.basename(path) == 'pyproject.toml' and fewer_exclusions(old, new)
+
+
+def only_formatting(c, start):
+    top = top_level(c['cwd'])
+    fields = must(top, 'diff', '--raw', '--no-renames', '--no-abbrev', '-z', start, c['end'], '--', *c['code']).split(b'\0')[:-1]
     for meta, path in zip(fields[::2], fields[1::2]):
         old_mode, new_mode, old, new, status = meta.decode().lstrip(':').split()
         if status != 'M' or old_mode != new_mode:
             return False
-        if not format_only(os.fsdecode(path), must(cwd, 'cat-file', 'blob', old), must(cwd, 'cat-file', 'blob', new)):
+        if not format_only(top, os.fsdecode(path), *(must(top, 'cat-file', 'blob', blob) for blob in (old, new))):
             return False
     return True
 
@@ -256,7 +285,7 @@ def is_ancestor(c, end):
 
 def before_formatting(c, newest):
     for (start, end), found in list(newest.items())[:RECENT]:
-        if start == c['start'] and is_ancestor(c, end) and only_formatting(c['cwd'], end, c['end'], c['code']):
+        if start == c['start'] and is_ancestor(c, end) and only_formatting(c, end):
             return found
     return None
 
@@ -276,7 +305,7 @@ def refusal(wanted, model):
     c = change(**wanted)
     if not (wanted['head'] or wanted['number']) and uncommitted(c):
         return 'PR gate: there are uncommitted changes to code, which no check has seen. Commit or undo them, then re-run this.'
-    if not c['patch'] or only_formatting(c['cwd'], c['start'], c['end'], c['code']):
+    if not c['patch'] or only_formatting(c, c['start']):
         return None
     reason = needed(c, model)
     if reason and c['end'] != resolve(c['cwd'], 'HEAD'):

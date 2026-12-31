@@ -34,12 +34,14 @@ until the change has been through these, in order:
 3. a review by the plugin's own `pr-reviewer` agent.
 
 A later code change needs the last two again. A change to only docs or lock
-files needs none of them. Nor does a change that only reformats Python: every
-changed `.py` file keeps its syntax tree and its comments, and `pyproject.toml`
-changes at most by entries taken off Ruff's format exclude list. It needs `git`
-and `python3`. If the gate crashes, it
-blocks the pull request and says why. See `specs/pr-gate.md` for what it does
-not cover.
+files needs none of them. Nor does a change that only reformats Python: Ruff,
+with the project's settings, formats the old and new version of every changed
+`.py` file to the same text, and `pyproject.toml` changes at most by entries
+taken off Ruff's format exclude list. The gate needs `git` and `python3`, and
+`uvx` to recognise reformatting; without `uvx`, a reformatted file is checked
+like any other change. If the gate crashes, it blocks
+the pull request and says why. See `specs/pr-gate.md` for what it does not
+cover.
 
 Every check is on unless the repository says otherwise in
 `.claude/pr-gate.json`, read from the pull request's base branch. The defaults:

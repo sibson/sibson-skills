@@ -1,9 +1,11 @@
 import os
 import sys
+import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from format_only import format_only  # noqa: E402
+from pr_gate import format_only  # noqa: E402
 
 BEFORE = """import os
 def load( names,retries=3 ):
@@ -44,8 +46,11 @@ exclude = [
 """
 
 
-def passes(old, new, path='load.py'):
-    return format_only(path, old.encode(), new.encode())
+def passes(old, new, path='load.py', config=''):
+    with tempfile.TemporaryDirectory() as top:
+        with open(os.path.join(top, 'pyproject.toml'), 'w') as f:
+            f.write(config)
+        return format_only(top, path, old.encode(), new.encode())
 
 
 class TestPython(unittest.TestCase):
@@ -79,6 +84,18 @@ class TestPython(unittest.TestCase):
     def test_a_file_that_does_not_parse_is_gated(self):
         self.assertFalse(passes('print "a"\n', 'print "a"\n\n'))
 
+    def test_the_projects_ruff_settings_apply(self):
+        old, new = "a = ['one', 'two']\n", "a = [\n    'one',\n    'two',\n]\n"
+        self.assertFalse(passes(old, new))
+        self.assertTrue(passes(old, new, config="[tool.ruff]\nline-length = 15\nformat.quote-style = 'single'\n"))
+
+    def test_a_file_excluded_from_formatting_is_gated(self):
+        self.assertFalse(passes(BEFORE, AFTER, config="[tool.ruff]\nforce-exclude = true\nformat.exclude = ['load.py']\n"))
+
+    def test_without_uvx_a_reformatted_file_is_gated(self):
+        with mock.patch.dict(os.environ, PATH=''):
+            self.assertFalse(passes(BEFORE, AFTER))
+
     def test_other_languages_are_gated(self):
         self.assertFalse(passes('a = 1;\n', 'a = 1;\n\n', 'app.js'))
 
@@ -92,6 +109,10 @@ class TestExcludeList(unittest.TestCase):
 
     def test_a_file_added_to_it_is_gated(self):
         self.assertFalse(self.passes(PYPROJECT.replace('    "a.py",\n', '    "a.py",\n    "c.py",\n')))
+
+    def test_a_comment_removed_with_an_entry_is_gated(self):
+        old = PYPROJECT.replace('    "b.py",\n', '    # keep\n    "b.py",\n')
+        self.assertFalse(passes(old, old.replace('    "a.py",\n    # keep\n', ''), 'pyproject.toml'))
 
     def test_another_setting_is_gated(self):
         self.assertFalse(self.passes(PYPROJECT.replace('100', '120')))

@@ -35,12 +35,16 @@ A change that only reformats needs none of the three either, and neither do
 reformatting commits made after a pass. `format_only` judges this per file,
 from the two versions alone:
 
-- a `.py` file keeps its syntax tree, docstring indentation aside, and its
-  comments: the same text, in order, each in the same place among the code;
-- `pyproject.toml` only loses entries from Ruff's format exclude list.
+- a `.py` file passes when `ruff format`, run through `uvx` at a pinned version
+  with the checkout's own settings, turns both versions into the same text;
+- `pyproject.toml` only loses entries, each on its own line, from Ruff's format
+  exclude list.
 
-Added, deleted and renamed files, mode changes, other languages and files that
-do not parse are gated as before. The `pyproject.toml` rule needs Python 3.11.
+A layout change that Ruff would not make, such as removing a blank line inside a
+function, is gated. So are files that the project's settings exclude from
+formatting under `force-exclude`, added, deleted and renamed files, mode
+changes, other languages, files that do not parse, and everything when `uvx`
+cannot run. The `pyproject.toml` rule needs Python 3.11.
 
 One review is meant to be the normal case. The gate's message asks for blocking
 findings to be fixed and minor ones to be listed for the user, and the
