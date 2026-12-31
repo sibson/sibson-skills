@@ -1,0 +1,105 @@
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from format_only import format_only  # noqa: E402
+
+BEFORE = """import os
+def load( names,retries=3 ):
+    '''Load each name.
+        Later names win.
+    '''
+    #retry covers a slow mount
+    found={}
+    for name in names: found[name]=os.path.join('/srv', name, 'config', 'settings', 'overrides.json')  # noqa: E501
+    message = (f"loaded {len(found)} "
+               f"of {len(names)}")
+    return found,message
+"""
+
+AFTER = '''import os
+
+
+def load(names, retries=3):
+    """Load each name.
+    Later names win.
+    """
+    # retry covers a slow mount
+    found = {}
+    for name in names:
+        found[name] = os.path.join("/srv", name, "config", "settings", "overrides.json")  # noqa: E501
+    message = f"loaded {len(found)} of {len(names)}"
+    return found, message
+'''
+
+PYPROJECT = """[tool.ruff]
+line-length = 100
+
+[tool.ruff.format]
+exclude = [
+    "a.py",
+    "b.py",
+]
+"""
+
+
+def passes(old, new, path='load.py'):
+    return format_only(path, old.encode(), new.encode())
+
+
+class TestPython(unittest.TestCase):
+    def test_what_ruff_format_does_passes(self):
+        self.assertTrue(passes(BEFORE, AFTER))
+
+    def test_changed_code_is_gated(self):
+        self.assertFalse(passes(BEFORE, AFTER.replace('retries=3', 'retries=4')))
+
+    def test_a_reworded_comment_is_gated(self):
+        self.assertFalse(passes(BEFORE, AFTER.replace('slow mount', 'slow disk')))
+
+    def test_a_removed_comment_is_gated(self):
+        self.assertFalse(passes(BEFORE, AFTER.replace('    # retry covers a slow mount\n', '')))
+
+    def test_a_reworded_docstring_is_gated(self):
+        self.assertFalse(passes(BEFORE, AFTER.replace('Later names win', 'Later names lose')))
+
+    def test_indentation_inside_a_docstring_is_gated(self):
+        self.assertFalse(passes('def f():\n    """A.\n\n    B:\n        c\n    """\n', 'def f():\n    """A.\n\n    B:\n    c\n    """\n'))
+
+    def test_a_pragma_moved_to_another_line_is_gated(self):
+        self.assertFalse(passes('a = f()  # noqa\nb = g()\n', 'a = f()\nb = g()  # noqa\n'))
+
+    def test_a_trailing_comment_moved_to_its_own_line_is_gated(self):
+        self.assertFalse(passes('a = 1  # why\nb = 2\n', 'a = 1\n# why\nb = 2\n'))
+
+    def test_a_comment_moved_between_strings_is_gated(self):
+        self.assertFalse(passes('a = [\n    "x",  # why\n    "y",\n]\n', 'a = [\n    "x",\n    "y",  # why\n]\n'))
+
+    def test_a_file_that_does_not_parse_is_gated(self):
+        self.assertFalse(passes('print "a"\n', 'print "a"\n\n'))
+
+    def test_other_languages_are_gated(self):
+        self.assertFalse(passes('a = 1;\n', 'a = 1;\n\n', 'app.js'))
+
+
+class TestExcludeList(unittest.TestCase):
+    def passes(self, new):
+        return passes(PYPROJECT, new, 'pyproject.toml')
+
+    def test_a_file_taken_off_it_passes(self):
+        self.assertTrue(self.passes(PYPROJECT.replace('    "a.py",\n', '')))
+
+    def test_a_file_added_to_it_is_gated(self):
+        self.assertFalse(self.passes(PYPROJECT.replace('    "a.py",\n', '    "a.py",\n    "c.py",\n')))
+
+    def test_another_setting_is_gated(self):
+        self.assertFalse(self.passes(PYPROJECT.replace('100', '120')))
+
+    def test_an_entry_removed_from_another_list_is_gated(self):
+        old = PYPROJECT + '[tool.other]\nskip = [\n    "a.py",\n]\n'
+        self.assertFalse(passes(old, old.replace('skip = [\n    "a.py",\n', 'skip = [\n'), 'pyproject.toml'))
+
+
+if __name__ == '__main__':
+    unittest.main()

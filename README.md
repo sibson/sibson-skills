@@ -34,7 +34,10 @@ until the change has been through these, in order:
 3. a review by the plugin's own `pr-reviewer` agent.
 
 A later code change needs the last two again. A change to only docs or lock
-files needs none of them. It needs `git` and `python3`. If the gate crashes, it
+files needs none of them. Nor does a change that only reformats Python: every
+changed `.py` file keeps its syntax tree and its comments, and `pyproject.toml`
+changes at most by entries taken off Ruff's format exclude list. It needs `git`
+and `python3`. If the gate crashes, it
 blocks the pull request and says why. See `specs/pr-gate.md` for what it does
 not cover.
 

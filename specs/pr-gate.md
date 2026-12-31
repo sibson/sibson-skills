@@ -31,6 +31,17 @@ Docs and lock files do not count as code, so a change to only those needs none
 of the three. `.txt` files do count, because builds read files such as
 `requirements.txt` and `CMakeLists.txt`.
 
+A change that only reformats needs none of the three either, and neither do
+reformatting commits made after a pass. `format_only` judges this per file,
+from the two versions alone:
+
+- a `.py` file keeps its syntax tree, docstring indentation aside, and its
+  comments: the same text, in order, each in the same place among the code;
+- `pyproject.toml` only loses entries from Ruff's format exclude list.
+
+Added, deleted and renamed files, mode changes, other languages and files that
+do not parse are gated as before. The `pyproject.toml` rule needs Python 3.11.
+
 One review is meant to be the normal case. The gate's message asks for blocking
 findings to be fixed and minor ones to be listed for the user, and the
 reviewer is started only when the gate asks. A review before `/simplify`, or a

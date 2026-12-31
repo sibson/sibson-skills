@@ -13,6 +13,8 @@ ENV = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_AUTHOR_NAME='t', GIT_AU
            GIT_COMMITTER_NAME='t', GIT_COMMITTER_EMAIL='t@example.com', PYTHONDONTWRITEBYTECODE='1')
 CODE = ''.join('x%d = %d\n' % (i, i) for i in range(10))
 OPEN = 'gh pr create --title t --body-file b'
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_format_only import AFTER, BEFORE  # noqa: E402
 
 
 class Base(unittest.TestCase):
@@ -169,6 +171,44 @@ class TestOrder(Base):
         other = os.path.join(self.top, 'other')
         self.git('worktree', 'add', '-q', other, 'feature')
         self.assertIsNone(self.reason(cwd=other))
+
+
+class TestFormatOnly(Base):
+    def setUp(self):
+        super().setUp()
+        self.git('checkout', '-q', 'main')
+        self.commit({'load.py': BEFORE})
+        self.push('main')
+        self.git('checkout', '-q', 'feature')
+        self.git('rebase', '-q', 'main')
+
+    def test_a_reformatted_file_needs_nothing(self):
+        self.commit({'load.py': AFTER})
+        self.assertIsNone(self.reason())
+
+    def test_a_code_change_in_it_is_gated(self):
+        self.commit({'load.py': AFTER.replace('retries=3', 'retries=4')})
+        self.assertIn('/simplify', self.reason())
+
+    def test_a_comment_change_in_it_is_gated(self):
+        self.commit({'load.py': AFTER.replace('slow mount', 'slow disk')})
+        self.assertIn('/simplify', self.reason())
+
+    def test_a_new_file_is_gated(self):
+        self.commit({'more.py': AFTER})
+        self.assertIn('/simplify', self.reason())
+
+    def test_reformatting_after_the_checks_keeps_them(self):
+        self.commit({'new.py': CODE})
+        self.both()
+        self.commit({'load.py': AFTER})
+        self.assertIsNone(self.reason())
+
+    def test_a_code_change_after_the_checks_needs_them_again(self):
+        self.commit({'new.py': CODE})
+        self.both()
+        self.commit({'load.py': AFTER.replace('retries=3', 'retries=4')})
+        self.assertIn('/simplify', self.reason())
 
 
 class TestReview(Base):

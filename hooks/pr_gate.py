@@ -12,6 +12,7 @@ import sys
 
 import alternatives
 from alternatives import append, claude, common_dir, git, load
+from format_only import format_only
 from pr_routes import Refusal, from_mcp, from_shell, option, request
 
 CONFIG = '.claude/pr-gate.json'
@@ -162,6 +163,17 @@ def fingerprint(cwd, start, end, code):
     return hashlib.sha256(b'\n'.join(lines)).hexdigest() if diff else ''
 
 
+def only_formatting(cwd, start, end, code):
+    fields = must(cwd, 'diff', '--raw', '--no-renames', '--no-abbrev', '-z', start, end, '--', *code).split(b'\0')[:-1]
+    for meta, path in zip(fields[::2], fields[1::2]):
+        old_mode, new_mode, old, new, status = meta.decode().lstrip(':').split()
+        if status != 'M' or old_mode != new_mode:
+            return False
+        if not format_only(os.fsdecode(path), must(cwd, 'cat-file', 'blob', old), must(cwd, 'cat-file', 'blob', new)):
+            return False
+    return True
+
+
 def base_of(cwd, repo, number):
     if not shutil.which('gh'):
         return None
@@ -235,7 +247,11 @@ def same_change(c, start, end):
 def verdict(c, kind):
     newest = latest(c['cwd'], kind)
     recent = (v for span, v in list(newest.items())[:RECENT] if same_change(c, *span))
-    return next(recent, None) or newest.get((c['start'], c['end']))
+    found = next(recent, None) or newest.get((c['start'], c['end']))
+    if found:
+        return found
+    before = earlier(c, kind)
+    return 'pass' if before and only_formatting(c['cwd'], before, c['end'], c['code']) else None
 
 
 def earlier(c, kind):
@@ -253,7 +269,7 @@ def refusal(wanted, model):
     c = change(**wanted)
     if not (wanted['head'] or wanted['number']) and uncommitted(c):
         return 'PR gate: there are uncommitted changes to code, which no check has seen. Commit or undo them, then re-run this.'
-    if not c['patch']:
+    if not c['patch'] or only_formatting(c['cwd'], c['start'], c['end'], c['code']):
         return None
     reason = needed(c, model)
     if reason and c['end'] != resolve(c['cwd'], 'HEAD'):
