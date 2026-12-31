@@ -201,11 +201,9 @@ def format_only(top, path, old, new):
     return os.path.basename(path) == 'pyproject.toml' and fewer_exclusions(old, new)
 
 
-def only_formatting(c, start):
-    if not resolve(c['cwd'], start):
-        return False
+def only_formatting(c):
     top = top_level(c['cwd'])
-    fields = must(top, 'diff', '--raw', '--no-renames', '--no-abbrev', '-z', start, c['end'], '--', *c['code']).split(b'\0')[:-1]
+    fields = must(top, 'diff', '--raw', '--no-renames', '--no-abbrev', '-z', c['start'], c['end'], '--', *c['code']).split(b'\0')[:-1]
     for meta, path in zip(fields[::2], fields[1::2]):
         old_mode, new_mode, old, new, status = meta.decode().lstrip(':').split()
         if status != 'M' or old_mode != new_mode or not old_mode.startswith('100'):
@@ -215,9 +213,24 @@ def only_formatting(c, start):
     return True
 
 
-def count_added(cwd, start, end, exempt):
-    counts = must(cwd, 'diff', '--numstat', start, end, '--', *excluded(DOCS + TESTS + exempt)).decode(errors='replace')
-    return sum(int(n) for n in re.findall(r'^(\d+)\t', counts, re.M))
+def added_by_hand(c):
+    top = top_level(c['cwd'])
+    modified = must(top, 'diff', '--name-only', '--no-renames', '--diff-filter=M', '-z', c['start'], c['end']).split(b'\0')
+    rows = must(top, 'diff', '--numstat', '--no-renames', '-z', c['start'], c['end'], '--', *excluded(DOCS + TESTS + c['config']['exempt']))
+    total = 0
+    for row in rows.split(b'\0')[:-1]:
+        count, _, name = row.split(b'\t', 2)
+        if count == b'-':
+            continue
+        count, path = int(count), os.fsdecode(name)
+        if name in modified and path.endswith(('.py', '.pyi')):
+            old, new = (must(top, 'cat-file', 'blob', '%s:%s' % (rev, path)) for rev in (c['start'], c['end']))
+            formatted = ruff_format(top, path, old)
+            if formatted is not None:
+                ops = difflib.SequenceMatcher(None, formatted.splitlines(), new.splitlines(), autojunk=False).get_opcodes()
+                count = min(count, sum(last - first for tag, _, _, first, last in ops if tag != 'equal'))
+        total += count
+    return total
 
 
 def base_of(cwd, repo, number):
@@ -252,9 +265,10 @@ def change(cwd, base, head, repo, number):
         raise Refusal('PR gate: cannot compare %s with its base %s here. Fetch both, or name the base branch.' % (branch or 'HEAD', base))
     config = load_config(cwd, tip, end)
     code = excluded(DOCS + config['exempt'])
+    counts = must(cwd, 'diff', '--numstat', start, end, '--', *excluded(DOCS + TESTS + config['exempt'])).decode(errors='replace')
     options = ''.join(' --%s %s' % (k, shlex.quote(v)) for k, v in (('base', base), ('repo', repo)) if v)
     return dict(cwd=cwd, tip=tip, start=start, end=end, config=config, code=code, options=options, branch=branch or end[:12],
-                added=count_added(cwd, start, end, config['exempt']), patch=fingerprint(cwd, start, end, code))
+                added=sum(int(n) for n in re.findall(r'^(\d+)\t', counts, re.M)), patch=fingerprint(cwd, start, end, code))
 
 
 def records_path(cwd):
@@ -292,23 +306,12 @@ def same_change(c, start, end):
 def verdict(c, kind):
     newest = latest(c['cwd'], kind)
     recent = (v for span, v in list(newest.items())[:RECENT] if same_change(c, *span))
-    return next(recent, None) or newest.get((c['start'], c['end'])) or before_formatting(c, newest)
-
-
-def is_ancestor(c, end):
-    return git(c['cwd'], 'merge-base', '--is-ancestor', end, c['end']) is not None
-
-
-def before_formatting(c, newest):
-    for (start, end), found in list(newest.items())[:RECENT]:
-        if start == c['start'] and only_formatting(c, end):
-            return found
-    return None
+    return next(recent, None) or newest.get((c['start'], c['end']))
 
 
 def earlier(c, kind):
     for start, end in passes(c['cwd'], kind)[:RECENT]:
-        if start == c['start'] and end != c['end'] and is_ancestor(c, end):
+        if start == c['start'] and end != c['end'] and git(c['cwd'], 'merge-base', '--is-ancestor', end, c['end']) is not None:
             return end
     return None
 
@@ -321,7 +324,7 @@ def refusal(wanted, model):
     c = change(**wanted)
     if not (wanted['head'] or wanted['number']) and uncommitted(c):
         return 'PR gate: there are uncommitted changes to code, which no check has seen. Commit or undo them, then re-run this.'
-    if not c['patch'] or only_formatting(c, c['start']):
+    if not c['patch'] or only_formatting(c):
         return None
     reason = needed(c, model)
     if reason and c['end'] != resolve(c['cwd'], 'HEAD'):
@@ -329,18 +332,14 @@ def refusal(wanted, model):
     return reason
 
 
-def large_when_checked(c, minimum):
-    ends = {e['end'] for e in records(c['cwd'], 'simplify', 'review') if e['start'] == c['start']}
-    return all(count_added(c['cwd'], c['start'], end, c['config']['exempt']) >= minimum for end in ends if only_formatting(c, end))
-
-
 def needed(c, model):
     config = c['config']
     minimum = config['alternative_min_lines']
-    if (minimum and c['added'] >= minimum and not alternatives.decided(c['cwd'], c['branch'], c['start'], c['end'])
-            and large_when_checked(c, minimum)):
-        return BUILD % dict(added=c['added'], cwd=c['cwd'], script=shlex.quote(alternatives.__file__), start=c['start'][:12],
-                            end=c['end'][:12], branch=shlex.quote(c['branch']), model=shlex.quote(model))
+    if minimum and c['added'] >= minimum and not alternatives.decided(c['cwd'], c['branch'], c['start'], c['end']):
+        added = added_by_hand(c)
+        if added >= minimum:
+            return BUILD % dict(added=added, cwd=c['cwd'], script=shlex.quote(alternatives.__file__), start=c['start'][:12],
+                                end=c['end'][:12], branch=shlex.quote(c['branch']), model=shlex.quote(model))
     if config['simplify'] and verdict(c, 'simplify') != 'pass':
         before = earlier(c, 'simplify')
         return SIMPLIFY % dict(

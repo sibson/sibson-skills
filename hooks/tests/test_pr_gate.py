@@ -198,48 +198,16 @@ class TestFormatOnly(Base):
         self.commit({'more.py': AFTER})
         self.assertIn('/simplify', self.reason())
 
-    def test_reformatting_after_the_checks_keeps_them(self):
-        self.commit({'new.py': CODE})
-        self.both()
+    def test_reformatted_lines_do_not_count_towards_an_alternative(self):
+        os.remove(self.log)
         self.commit({'load.py': AFTER})
-        self.assertIsNone(self.reason())
-
-    def test_a_code_change_after_the_checks_needs_them_again(self):
-        self.commit({'new.py': CODE})
-        self.both()
         self.commit({'load.py': AFTER.replace('retries=3', 'retries=4')})
-        self.assertIn('/simplify', self.reason())
+        self.assertIn('/simplify has not', self.reason())
 
-    def test_reformatting_does_not_undo_a_later_failure(self):
-        self.commit({'new.py': CODE})
-        self.both()
-        self.commit({'load.py': BEFORE + '\n'})
-        self.review(verdict='fail')
-        self.commit({'load.py': AFTER})
-        self.assertIn('found problems', self.reason())
-
-    def test_rewriting_a_failed_commit_as_its_reformat_keeps_the_failure(self):
-        self.commit({'new.py': CODE})
-        self.both()
-        self.commit({'load.py': BEFORE + '\n'})
-        self.review(verdict='fail')
-        self.git('reset', '-q', 'HEAD~1')
-        self.commit({'load.py': AFTER})
-        self.assertIn('found problems', self.reason())
-
-    def test_a_reformat_after_the_checks_asks_for_no_alternative(self):
+    def test_code_beside_reformatted_lines_still_counts(self):
         os.remove(self.log)
-        self.commit({'app.py': 'start = 2\n'})
-        self.both()
-        self.commit({'load.py': AFTER})
-        self.assertIsNone(self.reason())
-
-    def test_a_reformat_does_not_drop_an_alternative_still_owed(self):
-        os.remove(self.log)
-        self.commit({'new.py': CODE})
-        self.both()
-        self.commit({'load.py': AFTER})
-        self.assertIn('no alternative', self.reason())
+        self.commit({'load.py': AFTER + CODE})
+        self.assertIn('adds 10 source lines', self.reason())
 
     def test_a_moved_submodule_is_gated(self):
         os.mkdir(os.path.join(self.repo, 'sub'))

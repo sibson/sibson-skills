@@ -31,9 +31,11 @@ Docs and lock files do not count as code, so a change to only those needs none
 of the three. `.txt` files do count, because builds read files such as
 `requirements.txt` and `CMakeLists.txt`.
 
-A change that only reformats needs none of the three either, and neither do
-reformatting commits made after a pass. `format_only` judges this per file,
-from the two versions alone:
+A change that only reformats needs none of the three either. A reformatting
+commit on a branch with other code changes needs the checks like any commit,
+but the lines Ruff itself would write do not count towards
+`alternative_min_lines`. `format_only` judges a change per file, from the two
+versions alone:
 
 - a `.py` file passes when the new version is exactly what `ruff format`, run
   through `uvx` at a pinned version with the checkout's own settings, makes of
@@ -43,10 +45,10 @@ from the two versions alone:
 
 Anything that is not Ruff's own output is gated, layout edits by hand included,
 and so is the output of a Ruff whose style differs from the pinned one. So are
-files that the project's settings exclude from
-formatting under `force-exclude`, added, deleted and renamed files, mode
-changes, other languages, files that do not parse, a `.py` file when `uvx`
-cannot run. The `pyproject.toml` rule needs Python 3.11.
+files that the project's settings exclude from formatting under `force-exclude`,
+added, deleted and renamed files, mode changes, other languages, files that do
+not parse, and a `.py` file when `uvx` cannot run. The `pyproject.toml` rule
+needs Python 3.11.
 
 One review is meant to be the normal case. The gate's message asks for blocking
 findings to be fixed and minor ones to be listed for the user, and the
