@@ -29,7 +29,7 @@ RECENT = 50
 BUILD = '''This pull request adds %(added)d source lines, and no alternative to its design has been built. That comes before /simplify.
 
 1. Commit your work.
-2. From %(cwd)s, run this in the background, because it can take 15 minutes. In a separate copy, a session on your own model builds the change again without the main part that yours adds, then compares the two:
+2. From %(cwd)s, run this in the background. In a separate copy, a session on your own model builds the change again without the main part that yours adds, then compares the two:
 
     python3 %(script)s build %(start)s %(end)s %(branch)s %(model)s
 
