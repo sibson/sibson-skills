@@ -163,12 +163,15 @@ def fingerprint(cwd, start, end, code):
     return hashlib.sha256(b'\n'.join(lines)).hexdigest() if diff else ''
 
 
+@functools.lru_cache(maxsize=None)
 def ruff_format(top, path, source):
     try:
         done = subprocess.run(['uvx', RUFF, 'format', '--stdin-filename', path, '-'], cwd=top, input=source, capture_output=True, timeout=15)
     except (FileNotFoundError, subprocess.TimeoutExpired):
         return None
-    return done.stdout if done.returncode == 0 else None
+    if done.returncode:
+        return None
+    return done.stdout
 
 
 def fewer_exclusions(old, new):

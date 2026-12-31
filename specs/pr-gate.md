@@ -43,7 +43,7 @@ from the two versions alone:
 A layout change that Ruff would not make, such as removing a blank line inside a
 function, is gated. So are files that the project's settings exclude from
 formatting under `force-exclude`, added, deleted and renamed files, mode
-changes, other languages, files that do not parse, and everything when `uvx`
+changes, other languages, files that do not parse, a `.py` file when `uvx`
 cannot run. The `pyproject.toml` rule needs Python 3.11.
 
 One review is meant to be the normal case. The gate's message asks for blocking
