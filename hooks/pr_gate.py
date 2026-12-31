@@ -179,15 +179,19 @@ def ruff_format(top, path, source):
 def fewer_exclusions(old, new):
     try:
         import tomllib
-        configs = [tomllib.loads(text.decode()) for text in (old, new)]
+        texts = [old.decode(), new.decode()]
+        configs = [tomllib.loads(text) for text in texts]
     except (ImportError, ValueError):
         return False
     for config in configs:
         config.get('tool', {}).get('ruff', {}).get('format', {}).pop('exclude', None)
-    before, after = old.decode().splitlines(), new.decode().splitlines()
+    before, after = texts[0].splitlines(), texts[1].splitlines()
     for tag, first, last, _, _ in difflib.SequenceMatcher(None, before, after, autojunk=False).get_opcodes():
-        if tag != 'equal' and (tag != 'delete' or not all(ENTRIES.fullmatch(line) for line in before[first:last])):
-            return False
+        if tag == 'equal':
+            continue
+        if tag == 'delete' and all(ENTRIES.fullmatch(line) for line in before[first:last]):
+            continue
+        return False
     return configs[0] == configs[1]
 
 
