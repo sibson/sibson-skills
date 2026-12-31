@@ -166,7 +166,17 @@ def fingerprint(cwd, start, end, code):
 
 
 @functools.lru_cache(maxsize=None)
+def ruff_fetched():
+    try:
+        return subprocess.run(['uvx', RUFF, '--version'], capture_output=True, timeout=15).returncode == 0
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        return False
+
+
+@functools.lru_cache(maxsize=None)
 def ruff_format(top, path, source):
+    if not ruff_fetched():
+        return None
     try:
         done = subprocess.run(['uvx', RUFF, 'format', '--stdin-filename', path, '-'], cwd=top, input=source, capture_output=True, timeout=15)
     except (FileNotFoundError, subprocess.TimeoutExpired):

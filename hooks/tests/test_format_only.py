@@ -5,7 +5,7 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from pr_gate import format_only  # noqa: E402
+from pr_gate import format_only, ruff_fetched  # noqa: E402
 
 BEFORE = """import os
 def load( names,retries=3 ):
@@ -102,6 +102,8 @@ class TestPython(unittest.TestCase):
         self.assertFalse(passes(BEFORE, AFTER, config="[tool.ruff]\nforce-exclude = true\nformat.exclude = ['load.py']\n"))
 
     def test_without_uvx_a_reformatted_file_is_gated(self):
+        ruff_fetched.cache_clear()
+        self.addCleanup(ruff_fetched.cache_clear)
         with mock.patch.dict(os.environ, PATH=''):
             self.assertFalse(passes(BEFORE, AFTER))
 

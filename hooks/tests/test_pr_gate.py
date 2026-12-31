@@ -209,6 +209,15 @@ class TestFormatOnly(Base):
         self.commit({'load.py': AFTER + CODE})
         self.assertIn('adds 10 source lines', self.reason())
 
+    def test_a_ruff_that_cannot_be_fetched_is_tried_once(self):
+        calls = os.path.join(self.top, 'calls')
+        self.executable('uvx', 'open(%r, "a").write("x")\nsys.exit(1)' % calls)
+        os.remove(self.log)
+        self.commit({'load.py': AFTER, 'app.py': CODE})
+        self.assertIn('no alternative', self.reason())
+        with open(calls) as f:
+            self.assertEqual(f.read(), 'x')
+
     def test_a_moved_submodule_is_gated(self):
         os.mkdir(os.path.join(self.repo, 'sub'))
         first, second = (self.git('rev-parse', name).strip() for name in ('main~1', 'main'))
