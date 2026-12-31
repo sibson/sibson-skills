@@ -37,8 +37,8 @@ from the two versions alone:
 
 - a `.py` file passes when `ruff format`, run through `uvx` at a pinned version
   with the checkout's own settings, turns both versions into the same text;
-- `pyproject.toml` only loses entries, each on its own line, from Ruff's format
-  exclude list.
+- `pyproject.toml` only loses lines that hold nothing but entries of Ruff's
+  format exclude list.
 
 A layout change that Ruff would not make, such as removing a blank line inside a
 function, is gated. So are files that the project's settings exclude from

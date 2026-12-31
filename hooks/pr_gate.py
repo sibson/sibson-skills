@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import difflib
 import functools
 import hashlib
 import json
@@ -21,6 +22,7 @@ DOCS = ['**/*.md', '**/*.markdown', '**/*.rst', '**/*.adoc', '**/*.org', '**/*.l
 TESTS = ['**/test/**', '**/tests/**', '**/test_*', '**/*_test.*', '**/*.test.*', '**/*.spec.*']
 REVIEWER = 'sibson-skills:pr-reviewer'
 RUFF = 'ruff@0.17.8'
+ENTRIES = re.compile(r'\s*(?:(?:"[^"]*"|\'[^\']*\'),?\s*)+')
 TIME_LIMIT = 45
 RECENT = 50
 
@@ -180,11 +182,13 @@ def fewer_exclusions(old, new):
         configs = [tomllib.loads(text.decode()) for text in (old, new)]
     except (ImportError, ValueError):
         return False
-    before, after = old.splitlines(), new.splitlines()
-    rest = iter(before)
-    listed, kept = (c.get('tool', {}).get('ruff', {}).get('format', {}).pop('exclude', []) for c in configs)
-    return (configs[0] == configs[1] and all(line in rest for line in after)
-            and len(before) - len(after) == len(listed) - len(kept))
+    for config in configs:
+        config.get('tool', {}).get('ruff', {}).get('format', {}).pop('exclude', None)
+    before, after = old.decode().splitlines(), new.decode().splitlines()
+    for tag, first, last, _, _ in difflib.SequenceMatcher(None, before, after, autojunk=False).get_opcodes():
+        if tag != 'equal' and (tag != 'delete' or not all(ENTRIES.fullmatch(line) for line in before[first:last])):
+            return False
+    return configs[0] == configs[1]
 
 
 def format_only(top, path, old, new):
@@ -195,6 +199,8 @@ def format_only(top, path, old, new):
 
 
 def only_formatting(c, start):
+    if not resolve(c['cwd'], start):
+        return False
     top = top_level(c['cwd'])
     fields = must(top, 'diff', '--raw', '--no-renames', '--no-abbrev', '-z', start, c['end'], '--', *c['code']).split(b'\0')[:-1]
     for meta, path in zip(fields[::2], fields[1::2]):
@@ -204,6 +210,11 @@ def only_formatting(c, start):
         if not format_only(top, os.fsdecode(path), *(must(top, 'cat-file', 'blob', blob) for blob in (old, new))):
             return False
     return True
+
+
+def count_added(cwd, start, end, exempt):
+    counts = must(cwd, 'diff', '--numstat', start, end, '--', *excluded(DOCS + TESTS + exempt)).decode(errors='replace')
+    return sum(int(n) for n in re.findall(r'^(\d+)\t', counts, re.M))
 
 
 def base_of(cwd, repo, number):
@@ -238,10 +249,9 @@ def change(cwd, base, head, repo, number):
         raise Refusal('PR gate: cannot compare %s with its base %s here. Fetch both, or name the base branch.' % (branch or 'HEAD', base))
     config = load_config(cwd, tip, end)
     code = excluded(DOCS + config['exempt'])
-    counts = must(cwd, 'diff', '--numstat', start, end, '--', *excluded(DOCS + TESTS + config['exempt'])).decode(errors='replace')
     options = ''.join(' --%s %s' % (k, shlex.quote(v)) for k, v in (('base', base), ('repo', repo)) if v)
     return dict(cwd=cwd, tip=tip, start=start, end=end, config=config, code=code, options=options, branch=branch or end[:12],
-                added=sum(int(n) for n in re.findall(r'^(\d+)\t', counts, re.M)), patch=fingerprint(cwd, start, end, code))
+                added=count_added(cwd, start, end, config['exempt']), patch=fingerprint(cwd, start, end, code))
 
 
 def records_path(cwd):
@@ -288,7 +298,7 @@ def is_ancestor(c, end):
 
 def before_formatting(c, newest):
     for (start, end), found in list(newest.items())[:RECENT]:
-        if start == c['start'] and is_ancestor(c, end) and only_formatting(c, end):
+        if start == c['start'] and only_formatting(c, end):
             return found
     return None
 
@@ -316,10 +326,16 @@ def refusal(wanted, model):
     return reason
 
 
+def large_when_checked(c, minimum):
+    ends = {e['end'] for e in records(c['cwd'], 'simplify', 'review') if e['start'] == c['start']}
+    return all(count_added(c['cwd'], c['start'], end, c['config']['exempt']) >= minimum for end in ends if only_formatting(c, end))
+
+
 def needed(c, model):
     config = c['config']
     minimum = config['alternative_min_lines']
-    if minimum and c['added'] >= minimum and not alternatives.decided(c['cwd'], c['branch'], c['start'], c['end']):
+    if (minimum and c['added'] >= minimum and not alternatives.decided(c['cwd'], c['branch'], c['start'], c['end'])
+            and large_when_checked(c, minimum)):
         return BUILD % dict(added=c['added'], cwd=c['cwd'], script=shlex.quote(alternatives.__file__), start=c['start'][:12],
                             end=c['end'][:12], branch=shlex.quote(c['branch']), model=shlex.quote(model))
     if config['simplify'] and verdict(c, 'simplify') != 'pass':

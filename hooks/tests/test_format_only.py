@@ -114,6 +114,10 @@ class TestExcludeList(unittest.TestCase):
         old = PYPROJECT.replace('    "b.py",\n', '    # keep\n    "b.py",\n')
         self.assertFalse(passes(old, old.replace('    "a.py",\n    # keep\n', ''), 'pyproject.toml'))
 
+    def test_a_comment_removed_beside_two_entries_on_a_line_is_gated(self):
+        old = PYPROJECT.replace('    "a.py",\n    "b.py",\n', '    # keep\n    "a.py", "b.py",\n')
+        self.assertFalse(passes(old, old.replace('    # keep\n    "a.py", "b.py",\n', ''), 'pyproject.toml'))
+
     def test_another_setting_is_gated(self):
         self.assertFalse(self.passes(PYPROJECT.replace('100', '120')))
 

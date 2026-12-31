@@ -218,6 +218,34 @@ class TestFormatOnly(Base):
         self.commit({'load.py': AFTER + '\n'})
         self.assertIn('found problems', self.reason())
 
+    def test_rewriting_a_reformat_does_not_undo_its_failure(self):
+        self.commit({'new.py': CODE})
+        self.both()
+        self.commit({'load.py': AFTER})
+        self.review(verdict='fail')
+        self.git('reset', '-q', 'HEAD~1')
+        self.commit({'load.py': AFTER + '\n'})
+        self.assertIn('found problems', self.reason())
+
+    def test_a_reformat_after_the_checks_asks_for_no_alternative(self):
+        os.remove(self.log)
+        self.commit({'app.py': 'start = 2\n'})
+        self.both()
+        self.commit({'load.py': AFTER})
+        self.assertIsNone(self.reason())
+
+    def test_a_reformat_does_not_drop_an_alternative_still_owed(self):
+        os.remove(self.log)
+        self.commit({'new.py': CODE})
+        self.both()
+        self.commit({'load.py': AFTER})
+        self.assertIn('no alternative', self.reason())
+
+    def test_a_mode_change_is_gated(self):
+        os.chmod(os.path.join(self.repo, 'load.py'), 0o755)
+        self.commit({})
+        self.assertIn('/simplify', self.reason())
+
 
 class TestReview(Base):
     def setUp(self):
