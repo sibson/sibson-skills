@@ -247,16 +247,23 @@ def same_change(c, start, end):
 def verdict(c, kind):
     newest = latest(c['cwd'], kind)
     recent = (v for span, v in list(newest.items())[:RECENT] if same_change(c, *span))
-    found = next(recent, None) or newest.get((c['start'], c['end']))
-    if found:
-        return found
-    before = earlier(c, kind)
-    return 'pass' if before and only_formatting(c['cwd'], before, c['end'], c['code']) else None
+    return next(recent, None) or newest.get((c['start'], c['end'])) or before_formatting(c, newest)
+
+
+def is_ancestor(c, end):
+    return git(c['cwd'], 'merge-base', '--is-ancestor', end, c['end']) is not None
+
+
+def before_formatting(c, newest):
+    for (start, end), found in list(newest.items())[:RECENT]:
+        if start == c['start'] and is_ancestor(c, end) and only_formatting(c['cwd'], end, c['end'], c['code']):
+            return found
+    return None
 
 
 def earlier(c, kind):
     for start, end in passes(c['cwd'], kind)[:RECENT]:
-        if start == c['start'] and end != c['end'] and git(c['cwd'], 'merge-base', '--is-ancestor', end, c['end']) is not None:
+        if start == c['start'] and end != c['end'] and is_ancestor(c, end):
             return end
     return None
 

@@ -210,6 +210,14 @@ class TestFormatOnly(Base):
         self.commit({'load.py': AFTER.replace('retries=3', 'retries=4')})
         self.assertIn('/simplify', self.reason())
 
+    def test_reformatting_does_not_undo_a_later_failure(self):
+        self.commit({'new.py': CODE})
+        self.both()
+        self.commit({'load.py': AFTER})
+        self.review(verdict='fail')
+        self.commit({'load.py': AFTER + '\n'})
+        self.assertIn('found problems', self.reason())
+
 
 class TestReview(Base):
     def setUp(self):
