@@ -35,13 +35,15 @@ A change that only reformats needs none of the three either, and neither do
 reformatting commits made after a pass. `format_only` judges this per file,
 from the two versions alone:
 
-- a `.py` file passes when `ruff format`, run through `uvx` at a pinned version
-  with the checkout's own settings, turns both versions into the same text;
+- a `.py` file passes when the new version is exactly what `ruff format`, run
+  through `uvx` at a pinned version with the checkout's own settings, makes of
+  the old one;
 - `pyproject.toml` only loses lines that hold nothing but entries of Ruff's
   format exclude list.
 
-A layout change that Ruff would not make, such as removing a blank line inside a
-function, is gated. So are files that the project's settings exclude from
+Anything that is not Ruff's own output is gated, layout edits by hand included,
+and so is the output of a Ruff whose style differs from the pinned one. So are
+files that the project's settings exclude from
 formatting under `force-exclude`, added, deleted and renamed files, mode
 changes, other languages, files that do not parse, a `.py` file when `uvx`
 cannot run. The `pyproject.toml` rule needs Python 3.11.

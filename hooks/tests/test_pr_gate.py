@@ -213,18 +213,18 @@ class TestFormatOnly(Base):
     def test_reformatting_does_not_undo_a_later_failure(self):
         self.commit({'new.py': CODE})
         self.both()
-        self.commit({'load.py': AFTER})
+        self.commit({'load.py': BEFORE + '\n'})
         self.review(verdict='fail')
-        self.commit({'load.py': AFTER + '\n'})
+        self.commit({'load.py': AFTER})
         self.assertIn('found problems', self.reason())
 
-    def test_rewriting_a_reformat_does_not_undo_its_failure(self):
+    def test_rewriting_a_failed_commit_as_its_reformat_keeps_the_failure(self):
         self.commit({'new.py': CODE})
         self.both()
-        self.commit({'load.py': AFTER})
+        self.commit({'load.py': BEFORE + '\n'})
         self.review(verdict='fail')
         self.git('reset', '-q', 'HEAD~1')
-        self.commit({'load.py': AFTER + '\n'})
+        self.commit({'load.py': AFTER})
         self.assertIn('found problems', self.reason())
 
     def test_a_reformat_after_the_checks_asks_for_no_alternative(self):

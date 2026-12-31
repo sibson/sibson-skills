@@ -57,6 +57,15 @@ class TestPython(unittest.TestCase):
     def test_what_ruff_format_does_passes(self):
         self.assertTrue(passes(BEFORE, AFTER))
 
+    def test_a_hand_layout_edit_is_gated(self):
+        self.assertFalse(passes(AFTER, AFTER.replace('"/srv"', "'/srv'")))
+
+    def test_undoing_the_format_is_gated(self):
+        self.assertFalse(passes(AFTER, BEFORE))
+
+    def test_an_edit_on_top_of_the_format_is_gated(self):
+        self.assertFalse(passes(BEFORE, AFTER + '\n'))
+
     def test_changed_code_is_gated(self):
         self.assertFalse(passes(BEFORE, AFTER.replace('retries=3', 'retries=4')))
 

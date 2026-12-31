@@ -193,8 +193,7 @@ def fewer_exclusions(old, new):
 
 def format_only(top, path, old, new):
     if path.endswith(('.py', '.pyi')):
-        before = ruff_format(top, path, old)
-        return before is not None and before == ruff_format(top, path, new)
+        return ruff_format(top, path, old) == new
     return os.path.basename(path) == 'pyproject.toml' and fewer_exclusions(old, new)
 
 
