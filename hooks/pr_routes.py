@@ -7,6 +7,7 @@ QUOTED = re.compile(r'\$\(\s*' + OPENS.pattern)
 HEREDOC = re.compile(r'''<<-?\s*(['"]?)(\w+)\1(.*?)\n.*?^\s*\2$''', re.M | re.S)
 MOVES_HEAD = ('add', 'am', 'checkout', 'cherry-pick', 'commit', 'merge', 'pull', 'rebase', 'reset', 'revert', 'switch')
 SEPARATORS = ';&|()`\n'
+UNNUMBERED = 'PR gate: name the pull request by number, not a variable, so it can look up the branches.'
 FIELDS = ('-f', '-F', '--field', '--raw-field')
 
 
@@ -65,10 +66,11 @@ def request(cwd, base=None, head=None, repo=None, number=None):
 
 
 def from_api(cwd, words):
-    ready = next(filter(None, (re.search(r'(?:^|/)repos/([^/]+/[^/]+)/pulls/(\d+)/ccr/ready_for_review/?$', w) for w in words)), None)
-    if ready:
-        return request(cwd, repo=ready[1], number=ready[2])
-    pulls = next(filter(None, (re.search(r'(?:^|/)repos/(.+)/pulls/?$', w) for w in words)), None)
+    pulls = next(filter(None, (re.search(r'(?:^|/)repos/(.+)/pulls(?:/([^/]+)/ccr/ready_for_review)?/?$', w) for w in words)), None)
+    if pulls and pulls[2]:
+        if not pulls[2].isdigit():
+            raise Refusal(UNNUMBERED)
+        return request(cwd, repo=pulls[1], number=pulls[2])
     fields = dict(words[i + 1].partition('=')[::2] for i, w in enumerate(words[:-1]) if w in FIELDS)
     if not pulls or not (fields or '--input' in words) or option(words, '-X', '--method') == 'GET':
         return None
@@ -89,7 +91,7 @@ def from_gh(cwd, words):
     if words[1:3] == ['pr', 'ready'] and '--undo' not in words:
         found = next(filter(None, (re.fullmatch(r'(?:https://[^/]+/([^/]+/[^/]+)/pull/)?(\d+)', w) for w in words[3:])), None)
         if not found:
-            raise Refusal('PR gate: name the pull request by number, gh pr ready NUMBER, so it can look up the branches.')
+            raise Refusal(UNNUMBERED)
         return request(cwd, repo=found[1] or repo, number=found[2])
     return None
 

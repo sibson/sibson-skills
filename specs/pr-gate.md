@@ -19,11 +19,14 @@ Opening a pull request, or marking a draft ready, is denied until the change
 has been through, in this order:
 
 1. **An alternative build**, when it adds 10 or more source lines outside
-   tests. the plugin's `alternative-builder` agent rebuilds the change
+   tests. The plugin's `alternative-builder` agent rebuilds the change
    without its main part, so the user can choose between two designs. Decided
-   once for a change: the decision counts for its branch, and for any range that
-   holds the commit it was made for. `alternatives.py stats` reports how past
-   builds turned out.
+   once for a change: the decision counts for any range that holds the commit it was
+   made for, and for its branch while the change still has a commit written no
+   later than that one. Rebasing and amending keep the author date; a branch name
+   used again after a merge has only newer commits. Undoing every commit and
+   committing afresh loses the date, so the gate asks again. `alternatives.py
+   stats` reports how past builds turned out.
 2. **`/simplify`**.
 3. **An independent review** by the plugin's `pr-reviewer` agent.
 
@@ -83,7 +86,8 @@ that sets out to forge the record file.
 
 - **Bash:** `gh pr create`, `gh pr new`, `gh pr ready`, `gh stack submit`,
   `gh api …/pulls` and `gh api …/pulls/N/ccr/ready_for_review`, which cloud
-  sessions use to mark a draft ready, on their own or joined with `&&`, `;`, a pipe or `$(…)`.
+  sessions use to mark a draft ready, on their own or joined with `&&`, `;`, a
+  pipe or `$(…)`.
 - **MCP:** `create_pull_request` on any server, and `update_pull_request` when it
   sets `draft` to false.
 

@@ -259,9 +259,10 @@ const renderDiagram = async ($: Engine, hash: string, source: string) => {
   try {
     const env: Record<string, string> = { PUPPETEER_SKIP_DOWNLOAD: '1' }
     if (await $.fs.exists(CHROME)) env.PUPPETEER_EXECUTABLE_PATH = CHROME
+    const shell = (await $.fs.exists('/bin/zsh')) ? '/bin/zsh' : '/bin/sh'
     const ran = await $.process.run(
       [
-        '/bin/zsh',
+        shell,
         '-lc',
         `mkdir -p ~/.cache/md-review && npx -y @mermaid-js/mermaid-cli@11 -i - -o ~/.cache/md-review/${hash}.png -e png -s ${PNG_SCALE} -b white >/dev/null && echo ~/.cache/md-review/${hash}.png`,
       ],

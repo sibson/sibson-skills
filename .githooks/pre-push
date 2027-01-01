@@ -1,0 +1,5 @@
+#!/bin/sh
+grep -q ' refs/heads/main ' || exit 0
+# Git sets GIT_DIR here, which would point the tests' own repositories at this one.
+unset $(git rev-parse --local-env-vars)
+exec make -j4 check

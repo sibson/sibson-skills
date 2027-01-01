@@ -2,8 +2,9 @@ import argparse
 import json
 import sys
 
-from harness import HERE, add_arguments, ask, git, grade, list_of, load_skills, output_dir, run_all
+from harness import SKILLS, add_arguments, ask, digest, git, grade, list_of, load_skills, output_dir, run_all
 
+SKILL = 'writing-code-comments'
 VERDICTS = ('full', 'partial', 'missed')
 
 
@@ -23,17 +24,21 @@ def main():
     add_arguments(parser)
     parser.add_argument('--review', action='append', help='a file in reviews/, without .json (default: all)')
     options = parser.parse_args()
-    skills = load_skills(options)
-    out = output_dir(options, 'reviews')
-    reviews = {p.stem: json.loads(p.read_text()) for p in sorted((HERE / 'reviews').glob('*.json'))
+    skills = load_skills(options, SKILL)
+    out = output_dir(options, SKILL, 'reviews')
+    reviews = {p.stem: json.loads(p.read_text()) for p in sorted((SKILLS / SKILL / 'evals' / 'reviews').glob('*.json'))
                if not options.review or p.stem in options.review}
 
-    def work(job):
+    def stem(job):
         project, name, number = job
+        return f'{project}-{name}-{number}-{digest(json.dumps(reviews[project]))}'
+
+    def work(job):
+        project, name, _ = job
         review = reviews[project]
         files, comments = review['files'], review['comments']
         facts = review.get('kept_facts', [])
-        tree = out / f'tree-{project}-{name}-{number}'
+        tree = out / f'tree-{stem(job)}'
         checkout(review, tree)
         extra = ['--tools', 'Read,Edit,Grep,Glob', '--permission-mode', 'acceptEdits']
         if skills[name]:
@@ -74,7 +79,7 @@ def main():
         return {'report': report, 'diff': diff, **graded}
 
     jobs = [(p, name, n) for p in reviews for name in skills for n in range(1, options.rounds + 1)]
-    records = run_all(options, jobs, work, lambda job: out / f'{job[0]}-{job[1]}-{job[2]}.json')
+    records = run_all(options, jobs, work, lambda job: out / f'{stem(job)}.json')
     for (project, name, number), record in zip(jobs, records):
         if record is None:
             continue

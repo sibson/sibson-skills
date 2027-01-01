@@ -20,7 +20,7 @@ const BODY_INDENT = /^(?: {4}|\t)/
 
 const MARKER = /^\s*<!--\s*review:\s*(.*?)\s*-->\s*$/
 const QUOTED = /^“(.*?)”\s*(.*)$/s
-const FENCE = /^\s*(```|~~~)\s*([\w-]*)/
+const FENCE = /^\s*(`{3,}|~{3,})\s*([\w-]*)/
 
 const LIST_ITEM = /^ {0,3}(?:[-+*]|\d+[.)])\s/
 
@@ -34,7 +34,7 @@ const scan = (lines: string[]) => {
     const found = FENCE.exec(line)
     if (open !== null) {
       inFence[i] = true
-      if (found && found[1] === open.mark && (found[2] ?? '') === '') {
+      if (found?.[1]?.startsWith(open.mark) && (found[2] ?? '') === '') {
         fences.push({ open: open.at, close: i, lang: open.lang })
         open = null
       }
@@ -228,7 +228,7 @@ export const parseDiff = (diff: string, base: string): Changes => {
       hunk = newCount === 0 ? { after: newStart - 1, removed: [] } : null
       continue
     }
-    if (hunk !== null && line.startsWith('-') && !line.startsWith('---')) {
+    if (hunk !== null && line.startsWith('-')) {
       hunk.removed.push(line.slice(1))
     }
   }

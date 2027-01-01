@@ -39,18 +39,18 @@ class Base(unittest.TestCase):
         self.git('remote', 'set-head', 'origin', 'main')
         self.git('checkout', '-q', '-b', 'feature')
         for branch in self.decided:
-            self.decide(branch)
+            self.decide(branch, commit='')
 
     def bare(self, owner):
         path = os.path.join(self.top, owner, 'project.git')
         subprocess.run(['git', 'init', '-q', '--bare', path], check=True, env=ENV)
         return path
 
-    def decide(self, branch):
+    def decide(self, branch, commit=None):
         os.makedirs(os.path.dirname(self.log), exist_ok=True)
         with open(self.log, 'a') as f:
             f.write(json.dumps({'repo': os.path.join(self.repo, '.git'), 'branch': branch, 'choice': 'skipped',
-                                'commit': self.git('rev-parse', 'HEAD').strip()}) + '\n')
+                                'commit': self.git('rev-parse', 'HEAD').strip() if commit is None else commit}) + '\n')
 
     def git(self, *args):
         return subprocess.run(['git', *args], cwd=self.repo, env=ENV, check=True, capture_output=True, text=True).stdout
@@ -379,6 +379,7 @@ class TestShellRoutes(Base):
     def test_commands_it_cannot_check_are_refused(self):
         for command in ('URL="$(gh pr create --fill)"', "gh pr create --title 'it", 'gh pr create --head "$(git branch --show-current)"',
                         'gh api repos/o/r/pulls -f title=t', 'gh api repos/o/r/pulls --input body.json', 'gh pr ready',
+                        'gh api -X POST repos/o/project/pulls/$N/ccr/ready_for_review',
                         'gh pr create -R o/elsewhere', 'gh api repos/o/project/pulls -f head=stranger:feature -f base=main'):
             with self.subTest(command):
                 self.assertIn('PR gate:', self.reason(command) or '')
@@ -607,6 +608,37 @@ class TestAlternative(Base):
         self.decide('feature')
         self.simplify()
         self.commit({'more.py': CODE})
+        self.assertNotIn('alternatives.py', self.reason())
+
+    def reuse_the_branch_after(self, *merge):
+        self.commit({'new.py': CODE})
+        self.decide('feature')
+        self.commit({'new.py': CODE.replace('x', 'simplified')})
+        self.assertNotIn('alternatives.py', self.reason())
+        self.git('checkout', '-q', 'main')
+        self.git('merge', '-q', *merge, 'feature')
+        self.git('commit', '-q', '--allow-empty', '-m', 'squashed')
+        self.push('main')
+        self.git('checkout', '-q', '-B', 'feature', 'main')
+        self.commit({'again.py': CODE})
+        self.git('commit', '-q', '--amend', '--no-edit', '--date', '2099-01-01T00:00:00Z')
+        self.assertIn('alternatives.py build', self.reason())
+
+    def test_a_branch_name_used_again_after_a_merge_needs_its_own(self):
+        self.reuse_the_branch_after('--no-ff', '-m', 'merge')
+
+    def test_a_branch_name_used_again_after_a_squash_needs_its_own(self):
+        self.reuse_the_branch_after('--squash')
+
+    def test_a_decision_survives_rewriting_the_branch(self):
+        self.commit({'new.py': CODE})
+        self.decide('feature')
+        self.git('checkout', '-q', 'main')
+        self.commit({'base.py': CODE})
+        self.push('main')
+        self.git('checkout', '-q', 'feature')
+        self.git('rebase', '-q', 'main')
+        self.git('commit', '-q', '--amend', '-m', 'reworded')
         self.assertNotIn('alternatives.py', self.reason())
 
     def test_a_decision_follows_the_commit(self):

@@ -83,8 +83,14 @@ def latest(cwd, branch, field):
 
 
 def decided(cwd, branch, start, end):
-    repo, commits = common_dir(cwd), must(cwd, 'rev-list', '%s..%s' % (start, end)).split()
-    return any('choice' in e and e['repo'] == repo and (e['branch'] == branch or e.get('commit') in commits) for e in entries())
+    repo = common_dir(cwd)
+    written = dict(line.split() for line in must(cwd, 'log', '--format=%H %at', '%s..%s' % (start, end)).splitlines())
+    made = [e for e in entries() if 'choice' in e and e['repo'] == repo]
+    if any(e.get('commit') in written for e in made):
+        return True
+    # Rebasing and amending keep the author date, so a range with only newer commits is other work under the same branch name.
+    dates = [git(cwd, 'show', '-s', '--format=%at', e.get('commit', '')) for e in made if e['branch'] == branch]
+    return any(not at or min(written.values()) <= at for at in dates)
 
 
 def build(start, end, branch, model):

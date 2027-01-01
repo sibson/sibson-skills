@@ -28,13 +28,20 @@ QUERY = """query($owner:String!,$name:String!,$cursor:String){repository(owner:$
   pullRequests(states:OPEN,first:100){nodes{number title updatedAt lastEditedAt isDraft headRefOid
     authorAssociation author{login} milestone{title} labels(first:20){nodes{name}}
     commits(last:1){nodes{commit{committedDate statusCheckRollup{state}}}}
-    comments(last:1){nodes{id author{login} createdAt}}
-    reviews(last:1){nodes{id author{login} submittedAt}}
+    comments(last:20){nodes{id author{login} createdAt}}
+    reviews(last:20){nodes{id author{login} submittedAt}}
     closingIssuesReferences(first:5){nodes{number}}}}}}"""
 
 
 def gh(*args: str) -> str:
     return subprocess.run(["gh", *args], capture_output=True, text=True, check=True).stdout
+
+
+def run_cli(main) -> None:
+    try:
+        sys.exit(main())
+    except subprocess.CalledProcessError as e:
+        sys.exit(f"{Path(sys.argv[0]).name}: {' '.join(e.cmd[:3])} failed: {(e.stderr or '').strip()}")
 
 
 def gather(repo: str) -> list[dict]:
@@ -88,6 +95,13 @@ def quiet(issue: dict, maintainer: str, cutoff: datetime) -> bool:
     return "?" in c["body"].strip().splitlines()[-1] if c["body"].strip() else False
 
 
+def awaits_author(pr: dict, maintainer: str) -> bool:
+    commits = pr["commits"]["nodes"]
+    pushed = commits[-1]["commit"].get("committedDate", "") if commits else ""
+    replies = [n for key in ("comments", "reviews") for n in pr[key]["nodes"] if login(n) == maintainer]
+    return any((n.get("createdAt") or n.get("submittedAt") or "") > pushed for n in replies)
+
+
 def pr_status(pr: dict, maintainer: str, repo: str) -> str:
     author = login(pr)
     if author == maintainer:
@@ -101,9 +115,7 @@ def pr_status(pr: dict, maintainer: str, repo: str) -> str:
     rollup = (commit.get("statusCheckRollup") or {}).get("state")
     if rollup in ("FAILURE", "ERROR"):
         return "author"
-    pushed = commit.get("committedDate", "")
-    replies = [n for key in ("comments", "reviews") for n in pr[key]["nodes"] if login(n) == maintainer]
-    if any((n.get("createdAt") or n.get("submittedAt") or "") > pushed for n in replies):
+    if awaits_author(pr, maintainer):
         return "author"
     if rollup is None and pr.get("authorAssociation") in FIRST_TIMERS:
         waiting = gh("run", "list", "--repo", repo, "--commit", pr["headRefOid"],
@@ -395,4 +407,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    run_cli(main)

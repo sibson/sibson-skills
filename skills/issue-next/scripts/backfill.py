@@ -1,9 +1,9 @@
 import argparse
 import json
-import subprocess
 import sys
 from pathlib import Path
 
+import backlog
 import store
 
 QUERY = """
@@ -46,13 +46,13 @@ def _query(repo: str, states: str, since: str | None) -> list[dict]:
     owner, name = repo.split("/", 1)
     out, cursor = [], None
     while True:
-        cmd = ["gh", "api", "graphql", "-f", f"query={QUERY}", "-f", f"owner={owner}",
+        args = ["api", "graphql", "-f", f"query={QUERY}", "-f", f"owner={owner}",
                "-f", f"name={name}", "-f", f"states={states}"]
         if since:
-            cmd += ["-f", f"since={since}T00:00:00Z"]
+            args += ["-f", f"since={since}T00:00:00Z"]
         if cursor:
-            cmd += ["-f", f"cursor={cursor}"]
-        page = json.loads(subprocess.run(cmd, check=True, capture_output=True, text=True).stdout)
+            args += ["-f", f"cursor={cursor}"]
+        page = json.loads(backlog.gh(*args))
         issues = page["data"]["repository"]["issues"]
         out += [_normalise(n) for n in issues["nodes"]]
         if not issues["pageInfo"]["hasNextPage"]:
@@ -135,4 +135,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    backlog.run_cli(main)

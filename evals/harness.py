@@ -1,16 +1,20 @@
+import hashlib
 import json
 import subprocess
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
-SKILL = HERE.parent
-REPO = SKILL.parents[1]
-WORK = REPO / '.evalwork' / SKILL.name
+REPO = Path(__file__).resolve().parents[1]
+SKILLS = REPO / 'skills'
 
 
 def git(repo, *args):
     return subprocess.run(['git', '-C', str(repo), *args], capture_output=True, text=True, check=True).stdout
+
+
+def digest(*parts):
+    return hashlib.sha256('\0'.join(parts).encode()).hexdigest()[:7]
 
 
 def add_arguments(parser):
@@ -24,22 +28,33 @@ def add_arguments(parser):
     parser.add_argument('--effort', default='medium')
 
 
-def load_skill(ref):
-    path = SKILL / 'SKILL.md'
+def skill_text(files):
+    parts = [files['SKILL.md']]
+    for path in sorted(files):
+        if path.startswith('references/'):
+            parts.append(f'<reference path="{path}">\n{files[path]}\n</reference>')
+    return '\n\n'.join(parts)
+
+
+def load_skill(name, ref):
     if ref == 'none':
         return 'none', ''
     if ref == 'worktree':
-        return 'worktree-' + git(REPO, 'hash-object', str(path))[:7], path.read_text()
+        text = skill_text({p.relative_to(SKILLS / name).as_posix(): p.read_text() for p in (SKILLS / name).rglob('*.md')})
+        return 'worktree-' + digest(text), text
     commit = git(REPO, 'rev-parse', '--short', ref).strip()
-    return commit, git(REPO, 'show', f'{commit}:{path.relative_to(REPO)}')
+    folder = f'{commit}:skills/{name}'
+    paths = git(REPO, 'ls-tree', '-r', '--name-only', folder).splitlines()
+    return commit, skill_text({p: git(REPO, 'show', f'{folder}/{p}') for p in paths if p.endswith('.md')})
 
 
-def load_skills(options):
-    return dict(load_skill(ref) for ref in options.skill or ['origin/main', 'worktree'])
+def load_skills(options, name):
+    return dict(load_skill(name, ref) for ref in options.skill or ['origin/main', 'worktree'])
 
 
-def output_dir(options, name):
-    out = WORK / name / f'{options.model}-{options.effort}'
+def output_dir(options, skill, name):
+    runner = digest(Path(__file__).read_text(), Path(sys.argv[0]).read_text())
+    out = REPO / '.evalwork' / skill / name / f'{options.model}-{options.effort}-{runner}'
     out.mkdir(parents=True, exist_ok=True)
     return out
 

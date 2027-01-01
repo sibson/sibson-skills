@@ -167,12 +167,10 @@ def waiting_prs(data: dict, maintainer: str, repo: str, now: datetime | None = N
         author = pr["author"] or {}
         if pr["isDraft"] or author.get("__typename") == "Bot" or author.get("login") == maintainer:
             continue
+        if backlog.awaits_author(pr, maintainer):
+            continue
         commit = pr["commits"]["nodes"][-1]["commit"] if pr["commits"]["nodes"] else {}
         pushed = commit.get("committedDate", "")
-        replies = [n.get("createdAt") or n.get("submittedAt") or "" for key in ("comments", "reviews")
-                   for n in pr[key]["nodes"] if (n.get("author") or {}).get("login") == maintainer]
-        if any(r > pushed for r in replies):
-            continue
         rollup = commit.get("statusCheckRollup")
         awaiting = []
         if rollup is None:
@@ -245,4 +243,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    backlog.run_cli(main)
