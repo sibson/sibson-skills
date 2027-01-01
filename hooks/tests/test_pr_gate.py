@@ -610,10 +610,11 @@ class TestAlternative(Base):
         self.assertNotIn('alternatives.py', self.reason())
 
     def test_a_branch_name_used_again_after_a_merge_needs_its_own(self):
-        for merge in (['merge', '-q', '--no-ff', '-m', 'merge', 'feature'], ['merge', '-q', '--squash', 'feature']):
+        for year, merge in ((2098, ['merge', '-q', '--no-ff', '-m', 'merge', 'feature']), (2099, ['merge', '-q', '--squash', 'feature'])):
             with self.subTest(merge):
                 self.commit({'%s.py' % len(merge): CODE})
                 self.decide('feature')
+                self.commit({'%s.py' % len(merge): CODE.replace('x', 'simplified')})
                 self.assertNotIn('alternatives.py', self.reason())
                 self.git('checkout', '-q', 'main')
                 self.git(*merge)
@@ -621,7 +622,19 @@ class TestAlternative(Base):
                 self.push('main')
                 self.git('checkout', '-q', '-B', 'feature', 'main')
                 self.commit({'again%s.py' % len(merge): CODE})
+                self.git('commit', '-q', '--amend', '--no-edit', '--date', '%d-01-01T00:00:00Z' % year)
                 self.assertIn('alternatives.py build', self.reason())
+
+    def test_a_decision_survives_rewriting_the_branch(self):
+        self.commit({'new.py': CODE})
+        self.decide('feature')
+        self.git('checkout', '-q', 'main')
+        self.commit({'base.py': CODE})
+        self.push('main')
+        self.git('checkout', '-q', 'feature')
+        self.git('rebase', '-q', 'main')
+        self.git('commit', '-q', '--amend', '-m', 'reworded')
+        self.assertNotIn('alternatives.py', self.reason())
 
     def test_a_decision_follows_the_commit(self):
         self.commit({'new.py': CODE})

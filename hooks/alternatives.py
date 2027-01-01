@@ -102,15 +102,13 @@ def latest(cwd, branch, field):
     return found[-1] if found else None
 
 
-def landed(cwd, base, commit):
-    merged = git(cwd, 'merge-tree', '--write-tree', base, commit)
-    return merged is not None and merged == git(cwd, 'rev-parse', base + '^{tree}')
-
-
-def decided(cwd, branch, base, start, end):
-    repo, commits = common_dir(cwd), must(cwd, 'rev-list', '%s..%s' % (start, end)).split()
+def decided(cwd, branch, start, end):
+    repo = common_dir(cwd)
+    written = dict(line.split() for line in must(cwd, 'log', '--format=%H %at', '%s..%s' % (start, end)).splitlines())
     made = [e for e in entries() if 'choice' in e and e['repo'] == repo]
-    return any(e.get('commit') in commits or e['branch'] == branch and not landed(cwd, base, e.get('commit', '')) for e in made)
+    # Rebasing and amending keep the author date, so a range with only newer commits is other work under the same branch name.
+    return any(e.get('commit') in written or e['branch'] == branch and
+               min(written.values()) <= (git(cwd, 'show', '-s', '--format=%at', e.get('commit', '')) or '9') for e in made)
 
 
 def build(start, end, branch, model):

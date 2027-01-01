@@ -21,10 +21,11 @@ has been through, in this order:
 1. **An alternative build**, when it adds 10 or more source lines outside
    tests. `hooks/alternatives.py` has a separate session rebuild the change
    without its main part, so the user can choose between two designs. Decided
-   once for a change: the decision counts for its branch until the base holds
-   the commit it was made for, and for any range that holds that commit.
-   A squash merge that changed the same lines again is not recognised, so the
-   branch name stays decided. `alternatives.py stats` reports how past
+   once for a change: the decision counts for any range that holds the commit it was
+   made for, and for its branch while the change still has a commit written no
+   later than that one. Rebasing and amending keep the author date; a branch name
+   used again after a merge has only newer commits. Undoing every commit and
+   committing afresh loses the date, so the gate asks again. `alternatives.py stats` reports how past
    builds turned out.
 2. **`/simplify`**.
 3. **An independent review** by the plugin's `pr-reviewer` agent.
