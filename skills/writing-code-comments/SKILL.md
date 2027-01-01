@@ -317,9 +317,9 @@ survives, and run or parse every example a reader will copy.
 Run the repo's prose linter first if it has one (`.vale.ini`, a `make`
 target). It clears sentence mechanics out of the sweep's way; it does not
 know which facts are load-bearing. Then sweep with the same verdicts as a
-comment, but judge by the questions above, not the one test: a paragraph
-narrating the code is a delete in `specs/` as it is in the file it describes,
-and a table cell so generic it could describe any row is not documentation.
+comment: a paragraph narrating the code is a delete in `specs/` as it is in
+the file it describes, and a table cell so generic it could describe any row
+is not documentation.
 
 ## Quick reference
 
