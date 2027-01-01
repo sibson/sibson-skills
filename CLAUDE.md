@@ -11,7 +11,7 @@ it first; CI runs it again, but only after the push is live.
 
 Before pushing a `SKILL.md` change, run that skill's evals and compare with
 the published version; don't push one that scores lower without saying so in
-the commit. A skill without an `evals/evals.json` has none to run.
+the commit.
 
 - `python3 evals/run_evals.py NAME` scores the skill's `evals/evals.json`.
   `issue-triage`'s cases are in redbeat and vncdotool instead, under
