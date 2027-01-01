@@ -345,7 +345,7 @@ def refusal(wanted, model):
 def needed(c, model):
     config = c['config']
     minimum = config['alternative_min_lines']
-    if minimum and c['added'] >= minimum and not alternatives.decided(c['cwd'], c['branch'], c['start'], c['end']):
+    if minimum and c['added'] >= minimum and not alternatives.decided(c['cwd'], c['branch'], c['tip'], c['start'], c['end']):
         added = added_by_hand(c)
         if added >= minimum:
             return BUILD % dict(added=added, cwd=c['cwd'], script=shlex.quote(alternatives.__file__), start=c['start'][:12],

@@ -21,8 +21,10 @@ has been through, in this order:
 1. **An alternative build**, when it adds 10 or more source lines outside
    tests. `hooks/alternatives.py` has a separate session rebuild the change
    without its main part, so the user can choose between two designs. Decided
-   once for a change: the decision counts for its branch, and for any range that
-   holds the commit it was made for. `alternatives.py stats` reports how past
+   once for a change: the decision counts for its branch until the base holds
+   the commit it was made for, and for any range that holds that commit.
+   A squash merge that changed the same lines again is not recognised, so the
+   branch name stays decided. `alternatives.py stats` reports how past
    builds turned out.
 2. **`/simplify`**.
 3. **An independent review** by the plugin's `pr-reviewer` agent.
@@ -81,8 +83,9 @@ that sets out to forge the record file.
 
 ### Routes
 
-- **Bash:** `gh pr create`, `gh pr new`, `gh pr ready`, `gh stack submit` and
-  `gh api …/pulls`, on their own or joined with `&&`, `;`, a pipe or `$(…)`.
+- **Bash:** `gh pr create`, `gh pr new`, `gh pr ready`, `gh stack submit`,
+  `gh api …/pulls` and `gh api …/pulls/N/ccr/ready_for_review`, which cloud
+  sessions use because they refuse `gh pr ready`, on their own or joined with `&&`, `;`, a pipe or `$(…)`.
 - **MCP:** `create_pull_request` on any server, and `update_pull_request` when it
   sets `draft` to false.
 

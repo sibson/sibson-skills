@@ -65,6 +65,9 @@ def request(cwd, base=None, head=None, repo=None, number=None):
 
 
 def from_api(cwd, words):
+    ready = next(filter(None, (re.search(r'(?:^|/)repos/(.+)/pulls/(\d+)/ccr/ready_for_review/?$', w) for w in words)), None)
+    if ready:
+        return request(cwd, repo=ready[1], number=ready[2])
     pulls = next(filter(None, (re.search(r'(?:^|/)repos/(.+)/pulls/?$', w) for w in words)), None)
     fields = dict(words[i + 1].partition('=')[::2] for i, w in enumerate(words[:-1]) if w in FIELDS)
     if not pulls or not (fields or '--input' in words) or option(words, '-X', '--method') == 'GET':

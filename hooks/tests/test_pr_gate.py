@@ -39,18 +39,18 @@ class Base(unittest.TestCase):
         self.git('remote', 'set-head', 'origin', 'main')
         self.git('checkout', '-q', '-b', 'feature')
         for branch in self.decided:
-            self.decide(branch)
+            self.decide(branch, commit='')
 
     def bare(self, owner):
         path = os.path.join(self.top, owner, 'project.git')
         subprocess.run(['git', 'init', '-q', '--bare', path], check=True, env=ENV)
         return path
 
-    def decide(self, branch):
+    def decide(self, branch, commit=None):
         os.makedirs(os.path.dirname(self.log), exist_ok=True)
         with open(self.log, 'a') as f:
             f.write(json.dumps({'repo': os.path.join(self.repo, '.git'), 'branch': branch, 'choice': 'skipped',
-                                'commit': self.git('rev-parse', 'HEAD').strip()}) + '\n')
+                                'commit': self.git('rev-parse', 'HEAD').strip() if commit is None else commit}) + '\n')
 
     def git(self, *args):
         return subprocess.run(['git', *args], cwd=self.repo, env=ENV, check=True, capture_output=True, text=True).stdout
@@ -426,7 +426,8 @@ class TestShellRoutes(Base):
         self.decide('feature')
         self.git('push', '-q', 'origin', 'feature:refs/pull/5/head')
         ready = ('gh pr ready 5 -R o/project', 'gh pr -R o/project ready 5', 'gh pr ready https://github.com/o/project/pull/5',
-                 'gh pr ready 5 2>&1 | tail -3', 'gh pr ready 5 > /dev/null')
+                 'gh pr ready 5 2>&1 | tail -3', 'gh pr ready 5 > /dev/null',
+                 'gh api -X POST repos/o/project/pulls/5/ccr/ready_for_review')
         for command in ready:
             self.assertIn('/simplify', self.reason(command))
         self.both()
@@ -607,6 +608,20 @@ class TestAlternative(Base):
         self.simplify()
         self.commit({'more.py': CODE})
         self.assertNotIn('alternatives.py', self.reason())
+
+    def test_a_branch_name_used_again_after_a_merge_needs_its_own(self):
+        for merge in (['merge', '-q', '--no-ff', '-m', 'merge', 'feature'], ['merge', '-q', '--squash', 'feature']):
+            with self.subTest(merge):
+                self.commit({'%s.py' % len(merge): CODE})
+                self.decide('feature')
+                self.assertNotIn('alternatives.py', self.reason())
+                self.git('checkout', '-q', 'main')
+                self.git(*merge)
+                self.git('commit', '-q', '--allow-empty', '-m', 'squashed')
+                self.push('main')
+                self.git('checkout', '-q', '-B', 'feature', 'main')
+                self.commit({'again%s.py' % len(merge): CODE})
+                self.assertIn('alternatives.py build', self.reason())
 
     def test_a_decision_follows_the_commit(self):
         self.commit({'new.py': CODE})
