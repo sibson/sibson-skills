@@ -99,6 +99,17 @@ class MainTest(unittest.TestCase):
             self.assertEqual(self.run_main(event), "")
             scan.assert_not_called()
 
+    def test_a_repository_below_a_project_outside_one_is_scanned(self):
+        with tempfile.TemporaryDirectory() as project, tempfile.TemporaryDirectory() as other, \
+                mock.patch.object(duplicate_check, "run_jscpd", return_value={"duplicates": []}) as scan:
+            repo = Path(project, "repo")
+            for path in (repo, other):
+                subprocess.run(["git", "init", "-q", path], check=True)
+            for path in (repo, other):
+                event = {"cwd": project, "tool_input": {"file_path": str(Path(path, "x.py"))}}
+                self.assertEqual(self.run_main(event), "")
+            scan.assert_called_once_with(repo.resolve())
+
     def run_with_jscpd(self, **run):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"XDG_CACHE_HOME": tmp}):
             root = Path(tmp).resolve()

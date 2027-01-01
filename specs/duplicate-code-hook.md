@@ -32,7 +32,9 @@ which would leave an untracked file in every repository. The hook keeps it in
 
 The hook scans only the git repository holding the session's project
 (`CLAUDE_PROJECT_DIR`, else the event's `cwd`). It ignores edits to files in
-any other repository. jscpd runs git, and a repository's own config can make
+any other repository. When the project folder is not in a repository, as when a
+cloud session starts above several checkouts, the hook scans the edited file's
+repository instead, if it lies below that folder. jscpd runs git, and a repository's own config can make
 git execute commands (`core.fsmonitor`). Claude Code already runs git in the
 project, so scanning the project adds no exposure. jscpd strips
 `GIT_CONFIG_COUNT` and `GIT_CONFIG_PARAMETERS` from the git it spawns, so the
@@ -49,7 +51,8 @@ the agent (`additionalContext`) why. A guardrail that is down but looks
 quiet is mistaken for one that found nothing. Failures it reports:
 
 - an event it cannot read, or one without `tool_input.file_path` or `cwd`;
-- a project that is not a git repository, or a missing `git`;
+- an edited file in the project folder when neither is in a git repository, or a
+  missing `git`;
 - a missing `npx`, a failed jscpd fetch or run (with the last lines of its
   output), a run past 50 seconds, or no report;
 - anything unexpected, by exception type and message.
@@ -57,7 +60,7 @@ quiet is mistaken for one that found nothing. Failures it reports:
 The edit itself always stands; the hook exits 0 and never blocks.
 
 The hook stays quiet in two cases only: the check ran and found no new clone,
-or the edited file lies outside the project's repository (see Trust).
+or the edited file lies outside the project's repository or folder (see Trust).
 
 ## Cost
 

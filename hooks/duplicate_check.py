@@ -33,6 +33,13 @@ def repo_root(directory):
     return Path(done.stdout.strip()).resolve()
 
 
+def scanned_root(project, path):
+    try:
+        return repo_root(project)
+    except CheckFailed:
+        return repo_root(path.parent) if path.is_relative_to(project) else None
+
+
 def baseline_path(root):
     cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
     digest = hashlib.sha1(str(root).encode()).hexdigest()[:16]
@@ -92,8 +99,8 @@ def check(event):
     file_path = event["tool_input"]["file_path"]
     project = Path(os.environ.get("CLAUDE_PROJECT_DIR") or event["cwd"]).resolve()
     path = (project / file_path).resolve()
-    root = repo_root(project)
-    if not path.is_relative_to(root):
+    root = scanned_root(project, path)
+    if root is None or not path.is_relative_to(root):
         return None
     clones = clones_for(run_jscpd(root), path.relative_to(root).as_posix())
     return context(message(clones)) if clones else None
