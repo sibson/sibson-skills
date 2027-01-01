@@ -1,3 +1,4 @@
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -43,6 +44,16 @@ def classify(issues, prs=(), **kw):
     return backlog.classify(pages(issues, prs), "sibson", "a/b", NOW, 90, **kw)
 
 
+class RunCliTest(unittest.TestCase):
+    def test_a_failed_gh_call_ends_with_what_gh_said(self):
+        def main():
+            raise subprocess.CalledProcessError(1, ["gh", "api", "graphql", "-f"], stderr="HTTP 403: refused\n")
+
+        with self.assertRaises(SystemExit) as ended:
+            backlog.run_cli(main)
+        self.assertIn("gh api graphql failed: HTTP 403: refused", ended.exception.code)
+
+
 class ClassifyTest(unittest.TestCase):
     def test_reporter_framing_labels_alone_are_untriaged(self):
         self.assertEqual(classify([issue(1, ["bug"])])["untriaged"], ["1"])
@@ -71,6 +82,11 @@ class ClassifyTest(unittest.TestCase):
     def test_old_unanswered_maintainer_question_is_quiet_whatever_the_labels(self):
         c = classify([issue(1, ["confirmed"], comment("Which VNC server?", at="2024-06-01T00:00:00Z"))])
         self.assertEqual(c["quiet"], ["1"])
+
+    def test_a_bot_comment_after_the_maintainers_reply_leaves_the_pr_with_its_author(self):
+        answered = pr(5, review_at="2026-12-03T00:00:00Z")
+        answered["comments"]["nodes"].append(comment("coverage", author="codecov", at="2026-12-04T00:00:00Z"))
+        self.assertEqual(backlog.pr_status(answered, "sibson", "a/b"), "author")
 
     def test_issue_takes_its_pr_state(self):
         c = classify([issue(1, ["confirmed"]), issue(2, ["confirmed"]), issue(3, ["needs-info"])],
