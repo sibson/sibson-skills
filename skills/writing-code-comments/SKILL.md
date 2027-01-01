@@ -26,15 +26,12 @@ carry on.
 
 ## The one test
 
-A comment carries one fact the reader of the code cannot get anywhere else:
-not from the language, the library's docs, `specs/`, the identifier names,
-the code itself, the docstring above it, or the commit body. Everything else
-is noise the reader must still read.
+Comment only when code does something strange or unexpected that a skilled
+reader wouldn't know from the docs or their own expertise.
 
-"True and non-obvious" is not the test. A sentence can be both and still be
-a paraphrase of the docstring above it, of the code below it, or of the
-commit body. Ask where the fact already lives. If it is written within the
-reader's reach, the comment goes.
+Even then the comment goes if the code, a name, the docstring above it or
+`specs/` already says it. The commit body does not count: someone reading the
+code does not see it.
 
 ## The sweep
 
@@ -54,8 +51,8 @@ script there is no gate: skip its two commands and report the table instead.
 
 2. **Classify** each one, per sentence rather than per block. One
    load-bearing sentence does not carry the ones around it.
-   - **keep** — every sentence carries a fact that lives nowhere else, and
-     the block passes the shape test.
+   - **keep** — every sentence passes the one test, and the block passes the
+     shape test.
    - **reshape** — every fact belongs and the prose does not: the same facts,
      reordered and re-cut, nothing dropped and nothing added.
    - **rewrite** — the same facts, expressed better: a cryptic line opened
@@ -65,20 +62,19 @@ script there is no gate: skip its two commands and report the table instead.
 
    Dropping sentences and keeping the survivors is not a rewrite. That block
    is a delete, followed by a fresh decision on whether any surviving fact
-   earns a comment of its own. Usually the commit body already holds it.
+   earns a comment of its own.
 
 3. **Check every keep against the code as it stands now**, not as it stood
    when the comment was written. Renames inside the branch are the commonest
    rot: grep the diff for every identifier and filename it renamed, and read
    the prose that names them. A wrong comment is worse than a verbose one.
 
-4. **Then look the other way.** Does the commit body carry a fact from
-   outside the file that the next reader of the code will hit and that is
-   written nowhere? A server that ignores what it was asked, a runtime that
-   cannot be restarted, a bound another process sets, an obvious approach
-   that does not work here. Add a comment for it, at the line where the
-   reader meets it, as one or two lines of plain prose. Why the design is
-   this rather than something else stays in the commit body.
+4. **Then look the other way.** Does the commit body carry a fact that
+   passes the one test and has no comment yet? A server that ignores what it
+   was asked, a runtime that cannot be restarted, a bound another process
+   sets, an obvious approach that does not work here. Add a comment for it,
+   at the line where the reader meets it, as one or two lines of plain prose.
+   Why the design is this rather than something else stays in the commit body.
 
 5. **Apply**, stage with `git add`, write the table, and run
    `~/.claude/hooks/comment-sweep-record.sh done TABLE`. Re-read each rewrite
@@ -166,13 +162,13 @@ that came out longer and clearer is a good reshape.
 Rewrite is not a softer delete. Before writing a replacement, put the
 block's fact through the one test as if authoring it at that line today,
 with the original gone. If the fact is already in the design document the
-block cites, the code below it, the docstring above it or the commit body,
+block cites, the code below it or the docstring above it,
 there is nothing to rewrite and the verdict is delete.
 
 **"It is useful guidance" is not a keep.** A block that tells the reader what
 the layout is, what an invariant is, or how to think about a design is still
-deleted when the code, the directory or the type already shows it. The test is
-where the fact lives, never how helpful the sentence sounds.
+deleted when nothing in the code would surprise a skilled reader, however
+helpful the sentence sounds.
 
 Stripping a label, removing the "now" from a sentence about the change, or
 dropping the offending clause deletes part of a block. It does not rewrite it.
@@ -351,5 +347,5 @@ is not documentation.
 | States the case that does not apply: "X unless Y" | reshape: state the case that holds |
 | Facts chained through `therefore`, `which`, a colon | reshape: one fact per clause |
 | "the same way", "for that", "for the same reason" | reshape: name the referent |
-| A behaviour nothing in the code enforces, or a constraint from outside the file, written nowhere | keep, once it passes the shape test |
-| A fact in the commit body that the next reader of the code will hit, written nowhere else | add, at the line where they hit it |
+| Strange or unexpected code, not explained in the code or docs | keep, once it passes the shape test |
+| Strange or unexpected code that only the commit body explains | add, at the line where they hit it |
