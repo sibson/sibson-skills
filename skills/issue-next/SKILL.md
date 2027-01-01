@@ -12,7 +12,7 @@ ready to become a session. It pushes toward a release every 3-6 months.
 The judgment is yours: scoring an item against `references/rubric.md`. The
 arithmetic is not: storing scores, ranking, rebuilding past picks and fitting
 weights are scripts in `scripts/`, beside this file. Run them with
-`python3 <this skill's directory>/scripts/<name>.py`, which needs Python 3.10
+`python3 <this skill's directory>/scripts/<name>.py`, which needs Python 3.11
 or newer and `gh`. Never re-rank by hand
 or adjust a score to move an item up the list; if the order looks wrong, say
 which weight looks wrong.

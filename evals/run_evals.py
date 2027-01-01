@@ -2,25 +2,32 @@ import argparse
 import json
 import sys
 
-from harness import HERE, SKILL, add_arguments, ask, grade, list_of, load_skills, output_dir, run_all
+from harness import SKILLS, add_arguments, ask, digest, grade, list_of, load_skills, output_dir, run_all
 
 GRADES = {'type': 'object', 'required': ['results'], 'properties': {'results': list_of({
     'expectation': {'type': 'string'}, 'passed': {'type': 'boolean'}, 'evidence': {'type': 'string'}})}}
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Score versions of the skill on evals.json.')
+    parser = argparse.ArgumentParser(description='Score versions of a skill on its evals/evals.json.')
+    parser.add_argument('name', choices=sorted(p.parents[1].name for p in SKILLS.glob('*/evals/evals.json')), help='the skill to score')
     add_arguments(parser)
     parser.add_argument('--case', type=int, action='append', help='run only this case id; repeatable')
     options = parser.parse_args()
-    skills = load_skills(options)
-    out = output_dir(options, 'evals')
-    cases = [c for c in json.loads((HERE / 'evals.json').read_text())['evals']
+    skills = load_skills(options, options.name)
+    out = output_dir(options, options.name, 'evals')
+    cases = [c for c in json.loads((SKILLS / options.name / 'evals' / 'evals.json').read_text())['evals']
              if not options.case or c['id'] in options.case]
+
+    fixtures = {c['id']: '\n\n'.join((SKILLS / options.name / path).read_text() for path in c['files']) for c in cases}
+
+    def target(job):
+        name, number, case = job
+        return out / f"{name}-{number}-case{case['id']:02d}-{digest(json.dumps(case), fixtures[case['id']])}.json"
 
     def work(job):
         name, _, case = job
-        fixture = '\n\n'.join((SKILL / path).read_text() for path in case['files'])
+        fixture = fixtures[case['id']]
         system = 'You have no tools. Write the whole answer as text.'
         if skills[name]:
             system += ' Apply this skill to the task you are given. Do not run its scripts.\n\n' + skills[name]
@@ -37,7 +44,7 @@ def main():
         return {'answer': answer, **graded}
 
     jobs = [(name, number, case) for name in skills for number in range(1, options.rounds + 1) for case in cases]
-    records = run_all(options, jobs, work, lambda job: out / f"{job[0]}-{job[1]}-case{job[2]['id']:02d}.json")
+    records = run_all(options, jobs, work, target)
     for name in skills:
         for number in range(1, options.rounds + 1):
             passed = total = missing = 0
