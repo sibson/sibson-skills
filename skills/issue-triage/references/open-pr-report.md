@@ -1,14 +1,10 @@
 # The open-PR report
 
-The batch query reads `issues`, which excludes pull requests, so a
-contributor's PR is never selected by it, and a fix can sit unreviewed while
-its issue reads as triaged. A bare `/issue-triage` therefore also assesses the
-open PRs waiting on the maintainer: open, not a draft, not opened by a bot or
-by `MAINTAINER`, and with no comment or review from `MAINTAINER` since the
+`prs_waiting` holds the open PRs that are not drafts, not opened by a bot or
+by `MAINTAINER`, and have no comment or review from `MAINTAINER` since the
 latest commit, which per the Definition of Ready makes it the author's move.
-`triage_queue.py`'s `prs_waiting` is that list. The maintainer's own PRs and drafts
-are left out because the maintainer already knows where they stand; a draft
-repro PR from outcome A is one of them.
+The maintainer's own PRs and drafts are left out because the maintainer already
+knows where they stand; a draft repro PR from outcome A is one of them.
 
 Each entry carries what the checks below need short of the diff: the PR's
 body and opening date; each issue it closes, with its author, labels, body

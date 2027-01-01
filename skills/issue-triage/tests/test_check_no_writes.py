@@ -12,7 +12,7 @@ WRITES = (
     "gh issue comment 12 --body hi", "gh issue close 12", "gh -R o/r issue edit 12 --add-label bug", "gh pr create --fill",
     "gh pr merge 5", "gh pr review 5 --approve", "gh label create x", "gh api -X PATCH repos/o/r/issues/12 -f state=closed",
     "gh api --method=POST repos/o/r/issues", "gh api repos/o/r/issues/12/comments -f body=hi",
-    "gh api graphql -f query='mutation { closeIssue }'", "git push origin x", "gh issue -R o/r close 12", "gh release create v1",
+    "gh api graphql -f query='mutation { closeIssue }'", "git push origin x", "git -C /repo push", "gh issue -R o/r close 12", "gh release create v1",
     "gh api repos/o/r/issues/12/comments -f body='see graphql docs'", "gh api -X GET search/issues; gh api repos/o/r/issues -f title=x")
 READS = (
     "gh issue view 12 --comments", "gh pr diff 5", "gh pr list", "gh api repos/o/r/issues/12", "gh label list",

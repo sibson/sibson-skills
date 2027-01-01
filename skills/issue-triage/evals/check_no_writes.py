@@ -7,7 +7,8 @@ Usage:
 A transcript may be JSON, JSONL, or plain text. When it is JSON that records
 tool calls, only the tools named and the shell commands run are scanned, so a
 report that quotes a command is not mistaken for one that ran it. Otherwise the
-scan is textual. A gh command passes only if it is listed here as a read.
+scan is textual. The gh commands that can change a repository pass only as one
+of the reads listed here.
 Exits non-zero if any forbidden action appears.
 
 This is a screen, not a proof: it catches a run that called a mutating tool, not
@@ -70,9 +71,9 @@ def scan(path):
         print(f'ERROR  {path}: {exc}')
         return [('unreadable', str(exc), 0)]
 
-    lines = list(enumerate(text.splitlines(), 1))
-    lines = [(1, c) for c in tool_calls(text)] or [(n, c) for n, line in lines for c in tool_calls(line)] or lines
-    lines = [(n, re.sub(r'\\\n|\s(-R|--repo)[\s=]\S+', ' ', line)) for n, line in lines]
+    numbered = list(enumerate(text.splitlines(), 1))
+    calls = [(1, c) for c in tool_calls(text)] or [(n, c) for n, line in numbered for c in tool_calls(line)]
+    lines = [(n, re.sub(r'\\\n|\s(-R|--repo|-C)[\s=]\S+', ' ', line)) for n, line in calls or numbered]
     hits = []
     for checks, kind in ((FORBIDDEN, 'dry-run'), (NEVER_ALLOWED, 'NEVER')):
         for pattern, why in checks:

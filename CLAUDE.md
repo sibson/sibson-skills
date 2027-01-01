@@ -5,9 +5,9 @@ Marc is the only contributor and the only user, so a PR is overhead with no
 reviewer.
 
 The plugin manifests carry no `version` (see README): every push to `main` is
-an update. `make check` runs the tests and validates both plugins; run
-`make install-hooks` once per clone and a push to `main` runs it first. CI runs
-it again, but only after the push is live.
+an update. `make check` runs every test, the mod's included, and validates both
+plugins. Run `make install-hooks` once per clone, so that a push to `main` runs
+it first; CI runs it again, but only after the push is live.
 
 Before pushing a `SKILL.md` change, run that skill's evals and compare with
 the published version; don't push one that scores lower without saying so in

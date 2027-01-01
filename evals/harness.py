@@ -1,6 +1,7 @@
 import hashlib
 import json
 import subprocess
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -28,20 +29,23 @@ def add_arguments(parser):
 
 
 def skill_text(files):
-    references = sorted(path for path in files if '/references/' in path and path.endswith('.md'))
-    return '\n\n'.join([next(files[path] for path in files if path.endswith('/SKILL.md')),
-                        *(f'<reference path="{path.split("/", 2)[2]}">\n{files[path]}\n</reference>' for path in references)])
+    parts = [files['SKILL.md']]
+    for path in sorted(files):
+        if path.startswith('references/'):
+            parts.append(f'<reference path="{path}">\n{files[path]}\n</reference>')
+    return '\n\n'.join(parts)
 
 
 def load_skill(name, ref):
     if ref == 'none':
         return 'none', ''
     if ref == 'worktree':
-        text = skill_text({str(p.relative_to(REPO)): p.read_text() for p in (SKILLS / name).rglob('*.md')})
+        text = skill_text({p.relative_to(SKILLS / name).as_posix(): p.read_text() for p in (SKILLS / name).rglob('*.md')})
         return 'worktree-' + digest(text), text
     commit = git(REPO, 'rev-parse', '--short', ref).strip()
-    paths = git(REPO, 'ls-tree', '-r', '--name-only', commit, f'skills/{name}/').splitlines()
-    return commit, skill_text({p: git(REPO, 'show', f'{commit}:{p}') for p in paths if p.endswith('.md')})
+    folder = f'{commit}:skills/{name}'
+    paths = git(REPO, 'ls-tree', '-r', '--name-only', folder).splitlines()
+    return commit, skill_text({p: git(REPO, 'show', f'{folder}/{p}') for p in paths if p.endswith('.md')})
 
 
 def load_skills(options, name):
@@ -49,7 +53,8 @@ def load_skills(options, name):
 
 
 def output_dir(options, skill, name):
-    out = REPO / '.evalwork' / skill / name / f'{options.model}-{options.effort}'
+    runner = digest(Path(__file__).read_text(), Path(sys.argv[0]).read_text())
+    out = REPO / '.evalwork' / skill / name / f'{options.model}-{options.effort}-{runner}'
     out.mkdir(parents=True, exist_ok=True)
     return out
 
