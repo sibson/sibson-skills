@@ -61,7 +61,7 @@
     ],
     "SubagentStop": [
       {
-        "matcher": "sibson-skills:pr-reviewer",
+        "matcher": "^sibson-skills:(pr-reviewer|alternative-builder)$",
         "hooks": [
           {
             "type": "command",

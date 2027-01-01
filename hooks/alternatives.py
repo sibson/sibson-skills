@@ -1,34 +1,14 @@
 #!/usr/bin/env python3
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
 
-LIMITS = ("Run the project's lint, type checks and tests, including tests that need a server that is already running. Do not start or stop servers "
-          'or containers: other sessions share them. Do not push.')
 CHOICES = ('original', 'alternative', 'mix', 'dropped', 'skipped')
-BUILD = '''The branch `original` holds a finished change: `git diff %s original`. It works and its tests pass. Build a second implementation of the same behaviour on the current branch, which starts where that change started, so that someone can choose between two real designs.
-
-1. Work out what the change does for its users from its tests, docs and commit messages.
-2. List the parts it adds: state, timers, flags, wrappers, helpers, code paths, or a second copy of something. Pick the one that most of the others exist to support, or that repeats what this repository, an installed dependency or the standard library already does. Your version must do without that part, not rename or move it.
-3. Build it. Read the source of what already exists before deciding that it does not fit. When something almost fits, change the existing code so that it does, instead of adding a second mechanism beside it. Then go through the rest of your list the same way: aim for the fewest new parts overall.
-4. Bring over the tests that check behaviour. Rewrite a test only if it depends on how the first version is built. %s Commit your work on this branch.
-
-If the behaviour really needs that part, try the next one on your list. If every version without one of them is more complicated, commit nothing and say what you tried: that is a useful answer.
-
-End with a comparison for someone who will decide in two minutes and has seen neither:
-- the part you did without, and what does its job now
-- the core of each version as code, at most 25 lines each
-- the new parts each one adds
-- source lines added and removed by each, without tests
-- every difference in behaviour, and anything one of them is missing or gets wrong
-- which one you would ship, and why. Judge the structure, not a few lines saved, and allow for preferring your own work.
-
-The last line is `RECOMMEND: original`, `RECOMMEND: alternative` or `RECOMMEND: same`.'''
+DETAILS = 'build.json'
 
 
 def git(cwd, *args):
@@ -110,23 +90,32 @@ def decided(cwd, branch, start, end):
 def build(start, end, branch, model):
     cwd = os.getcwd()
     start, end = (must(cwd, 'rev-parse', '--verify', name + '^{commit}') for name in (start, end))
-    began, clone = time.time(), os.path.join(tempfile.mkdtemp(prefix='build-'), 'repo')
+    clone = os.path.join(os.path.realpath(tempfile.mkdtemp(prefix='build-')), 'repo')
     os.mkdir(clone)
     must(clone, 'init', '-q', '-b', 'alternative')
     must(clone, 'fetch', '-q', '--no-tags', cwd, start, end + ':refs/heads/original')
     must(clone, 'reset', '-q', '--hard', start)
-    done = claude(clone, model, BUILD % (start[:12], LIMITS))
-    if git(clone, 'status', '--porcelain'):
-        sys.exit('Work was left uncommitted in %s:\n\n%s' % (clone, done['result']))
-    built = must(clone, 'rev-parse', 'alternative')
-    ref = 'refs/alternatives/' + branch
-    must(cwd, 'fetch', '-q', '--no-tags', clone, '+refs/heads/alternative:' + ref)
+    with open(os.path.join(clone, '.git', DETAILS), 'w') as f:
+        json.dump(dict(cwd=cwd, branch=branch, model=model, start=start, original=end, began=time.time()), f)
+    print('The copy is ready. Start the builder with this prompt:\n\nFolder: %s\nStart: %s' % (clone, start))
+
+
+def finish(clone, recommended):
+    details = os.path.join(clone, '.git', DETAILS)
+    if not os.path.isfile(details):
+        return '%s is not a folder that alternatives.py build made' % clone
+    with open(details) as f:
+        made = json.load(f)
+    if git(clone, 'status', '--porcelain') != '':
+        return 'work is uncommitted in %s' % clone
+    built = git(clone, 'rev-parse', '--verify', 'refs/heads/alternative')
+    ref = '+refs/heads/alternative:refs/alternatives/' + made['branch']
+    if not built or git(made['cwd'], 'fetch', '-q', '--no-tags', clone, ref) is None:
+        return 'the branch alternative in %s could not be fetched into %s' % (clone, made['cwd'])
+    log(made['cwd'], made['branch'], model=made['model'], recommended=recommended, start=made['start'], original=made['original'],
+        alternative=built, minutes=round((time.time() - made['began']) / 60, 1))
     shutil.rmtree(os.path.dirname(clone))
-    named = re.findall(r'RECOMMEND: (original|alternative|same)', done['result'])
-    log(cwd, branch, model=model, recommended=named[-1] if named else 'unclear', start=start, original=end,
-        alternative=built, minutes=round((time.time() - began) / 60, 1), api_cost=round(done.get('total_cost_usd') or 0, 2))
-    where = 'Nothing was built.' if built == start else 'The other build is %s: git diff %s %s' % (ref, start[:12], ref)
-    print('%s\n\n%s' % (done['result'], where))
+    return None
 
 
 def decide(branch, commit, choice, reason):
@@ -150,7 +139,7 @@ def stats():
         else:
             skipped += 1
     rows = list(builds.values())
-    print('%d built, %d skipped, $%.2f at API costs\n' % (len(rows), skipped, sum(r['api_cost'] for r in rows)))
+    print('%d built, %d skipped, $%.2f at API costs where logged\n' % (len(rows), skipped, sum(r.get('api_cost', 0) for r in rows)))
     print('%-22s' % 'builder recommended' + ''.join('%13s' % c for c in CHOICES[:4]) + '%13s' % 'undecided')
     for said in ('alternative', 'original', 'same', 'unclear'):
         picks = [r.get('choice', 'undecided') for r in rows if r['recommended'] == said]
