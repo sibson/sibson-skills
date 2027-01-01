@@ -27,9 +27,9 @@ cannot run. See `specs/duplicate-code-hook.md`.
 **PR gate.** Claude cannot open a pull request, with `gh` or a GitHub MCP tool,
 until the change has been through these, in order:
 
-1. an alternative build, for changes that add 10 or more source lines. A nested
-   `claude -p` session builds the change a second way; expect up to 15 minutes
-   and about $2 at API prices;
+1. an alternative build, for changes that add 10 or more source lines. The
+   plugin's own `alternative-builder` agent builds the change a second way;
+   expect up to 15 minutes;
 2. `/simplify`;
 3. a review by the plugin's own `pr-reviewer` agent.
 

@@ -21,6 +21,7 @@ DOCS = ['**/*.md', '**/*.markdown', '**/*.rst', '**/*.adoc', '**/*.org', '**/*.l
         '**/*-lock.yaml']
 TESTS = ['**/test/**', '**/tests/**', '**/test_*', '**/*_test.*', '**/*.test.*', '**/*.spec.*']
 REVIEWER = 'sibson-skills:pr-reviewer'
+BUILDER = 'sibson-skills:alternative-builder'
 RUFF = 'ruff@0.17.8'
 ENTRIES = re.compile(r'\s*(?:(?:"[^"]*"|\'[^\']*\'),?\s*)+')
 TIME_LIMIT = 45
@@ -29,9 +30,11 @@ RECENT = 50
 BUILD = '''This pull request adds %(added)d source lines, and no alternative to its design has been built. That comes before /simplify.
 
 1. Commit your work.
-2. From %(cwd)s, run this in the background. In a separate copy, a session on your own model builds the change again without the main part that yours adds, then compares the two:
+2. From %(cwd)s, run this. It makes a separate copy to build in and prints a prompt:
 
     python3 %(script)s build %(start)s %(end)s %(branch)s %(model)s
+
+   Start the %(builder)s agent with the Agent tool, in the background, on that prompt alone: do not describe your design or defend it. It builds the change again without the main part that yours adds, then compares the two. The plugin records the build when it finishes: git diff %(start)s refs/alternatives/%(branch)s
 
 3. Compare them yourself; the builder tends to prefer its own. Show the user the alternative only if one version has something structural that the other does without: duplicated logic, extra state, or our own version of something a library or this repository already has. Fewer lines is not enough.
 4. If it is worth showing, give the core of each side by side as code, the differences in behaviour and your recommendation, then ask which to keep and wait for the answer. If they want the alternative or parts of it, bring that over in a commit of its own. If it is not worth showing, tell the user in one line why you dropped it, with the git diff command that shows it.
@@ -349,7 +352,7 @@ def needed(c, model):
         added = added_by_hand(c)
         if added >= minimum:
             return BUILD % dict(added=added, cwd=c['cwd'], script=shlex.quote(alternatives.__file__), start=c['start'][:12],
-                                end=c['end'][:12], branch=shlex.quote(c['branch']), model=shlex.quote(model))
+                                end=c['end'][:12], branch=shlex.quote(c['branch']), model=shlex.quote(model), builder=BUILDER)
     if config['simplify'] and verdict(c, 'simplify') != 'pass':
         before = earlier(c, 'simplify')
         return SIMPLIFY % dict(
@@ -404,10 +407,31 @@ def skill_started(event):
         note_start(event['cwd'])
 
 
-def after_review(event):
-    if event.get('agent_type') != REVIEWER:
-        return None
-    text = re.sub(r'[*`]', '', event.get('last_assistant_message') or '')
+def unrecorded(event, what, problem, ending):
+    if not event.get('stop_hook_active'):
+        return {'decision': 'block', 'reason': 'The PR gate cannot record this %s: %s. Put that right, then give your full report again, '
+                'ending with:\n\n%s' % (what, problem, ending)}
+    return {'systemMessage': 'PR gate: the %s was not recorded, because %s.' % (what, problem)}
+
+
+def after_agent(event):
+    handler = {REVIEWER: after_review, BUILDER: after_build}.get(event.get('agent_type'))
+    return handler(event, re.sub(r'[*`]', '', event.get('last_assistant_message') or '')) if handler else None
+
+
+def after_build(event, text):
+    folders = re.findall(r'^BUILT (/.*?)\s*$', text, re.M)
+    advice = re.findall(r'^RECOMMEND: (original|alternative|same)\s*$', text, re.M)
+    if folders and advice:
+        problem = alternatives.finish(folders[-1], advice[-1])
+    else:
+        problem = 'it did not end with the BUILT and RECOMMEND lines'
+    if problem:
+        return unrecorded(event, 'build', problem, 'BUILT /path/to/folder\nRECOMMEND: original, alternative or same')
+    return None
+
+
+def after_review(event, text):
     ranges = re.findall(r'^REVIEWED (/.*) ([0-9a-f]{7,40})\.\.([0-9a-f]{7,40})\s*$', text, re.M)
     verdicts = re.findall(r'^VERDICT: (pass|fail)\s*$', text, re.M)
     problem = None
@@ -419,10 +443,7 @@ def after_review(event):
         if not start or not end:
             problem = '%s does not have the commits it names' % cwd
     if problem:
-        if not event.get('stop_hook_active'):
-            return {'decision': 'block', 'reason': 'The PR gate cannot record this review: %s. Give your full report again, ending with:\n\n'
-                    'REVIEWED /path/to/checkout START..END\nVERDICT: pass or fail' % problem}
-        return {'systemMessage': 'PR gate: the review was not recorded, because %s.' % problem}
+        return unrecorded(event, 'review', problem, 'REVIEWED /path/to/checkout START..END\nVERDICT: pass or fail')
     record(cwd, 'review', start, end, verdicts[-1])
     return None
 
@@ -431,7 +452,7 @@ def hook():
     signal.alarm(TIME_LIMIT)
     event = json.load(sys.stdin)
     handlers = {'PreToolUse': before_tool, 'PostToolUse': skill_started, 'UserPromptExpansion': skill_started,
-                'SubagentStop': after_review}
+                'SubagentStop': after_agent}
     answer = handlers[event['hook_event_name']](event)
     if answer:
         print(json.dumps(answer))

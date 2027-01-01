@@ -19,14 +19,14 @@ Opening a pull request, or marking a draft ready, is denied until the change
 has been through, in this order:
 
 1. **An alternative build**, when it adds 10 or more source lines outside
-   tests. `hooks/alternatives.py` has a separate session rebuild the change
+   tests. The plugin's `alternative-builder` agent rebuilds the change
    without its main part, so the user can choose between two designs. Decided
    once for a change: the decision counts for any range that holds the commit it was
    made for, and for its branch while the change still has a commit written no
    later than that one. Rebasing and amending keep the author date; a branch name
    used again after a merge has only newer commits. Undoing every commit and
-   committing afresh loses the date, so the gate asks again. `alternatives.py stats` reports how past
-   builds turned out.
+   committing afresh loses the date, so the gate asks again. `alternatives.py
+   stats` reports how past builds turned out.
 2. **`/simplify`**.
 3. **An independent review** by the plugin's `pr-reviewer` agent.
 
@@ -63,7 +63,7 @@ checks again: one fix in vncdotool took three reviews that way.
 
 | Check | Evidence |
 |---|---|
-| Alternative | `alternatives.py decide`, which needs a logged build unless the choice is `skipped` |
+| Alternative | `alternatives.py decide`, which needs a logged build unless the choice is `skipped`. A `SubagentStop` hook logs the build when it reads `BUILT folder` and `RECOMMEND: …` in the builder's own last message |
 | `/simplify` | a hook saw the skill start, whether Claude invoked it (`PostToolUse`) or the user typed it (`UserPromptExpansion`), or `pr_gate.py run` finished; then `pr_gate.py done SUMMARY` |
 | Review | a `SubagentStop` hook read `REVIEWED folder start..end` and `VERDICT: pass` in the reviewer's own last message |
 
@@ -86,7 +86,8 @@ that sets out to forge the record file.
 
 - **Bash:** `gh pr create`, `gh pr new`, `gh pr ready`, `gh stack submit`,
   `gh api …/pulls` and `gh api …/pulls/N/ccr/ready_for_review`, which cloud
-  sessions use because they refuse `gh pr ready`, on their own or joined with `&&`, `;`, a pipe or `$(…)`.
+  sessions use to mark a draft ready, on their own or joined with `&&`, `;`, a
+  pipe or `$(…)`.
 - **MCP:** `create_pull_request` on any server, and `update_pull_request` when it
   sets `draft` to false.
 
@@ -140,6 +141,9 @@ or times out.
 
 ## Rejected
 
+- **A nested `claude -p` session for the alternative build.** It gave the builder
+  a fresh context and reported its API cost, but it is not signed in inside a
+  cloud container, where the gate then had only `skipped` to accept.
 - **Reading the whole shell language.** The first version had its own parser for
   quoting, heredocs, `eval` and wrappers. Each review found more commands it
   misread, most of them ones an agent would not write by accident.
