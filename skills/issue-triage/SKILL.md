@@ -45,7 +45,10 @@ repository you are in lives in `.claude/issue-triage.md` at its root: the repo
 slug and maintainer login, the code map, version dividing lines, the design
 docs, how to write a regression test and where it lives, the changelog, the
 overdue threshold, the session name, where the evals live, and worked examples
-from its own backlog. Read it before step 1 of the first issue you
+from its own backlog. Those examples must not be the evals' own cases: every
+with_skill run reads the project file, so a case named there is graded on an
+answer it was handed. Before recording an eval run, check with
+`evals/check_no_spoilers.py <project file> <evals dir>`. Read it before step 1 of the first issue you
 investigate, and not before: on a bare run, run `triage_queue.py` first and
 read the project file only if `batch` is not empty. An empty batch does
 not need it:
