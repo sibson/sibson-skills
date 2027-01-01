@@ -134,6 +134,7 @@ test('blocks split out markers and mermaid fences, not markers inside code', asy
   expect(comments(DOC)).toEqual([
     { line: 8, raw: '“Use a URL” say which scheme', quote: 'Use a URL', note: 'say which scheme' },
   ])
+  expect(comments('````md\n```\n<!-- review: an example -->\n```\n````\n<!-- review: real -->').map(c => c.note)).toEqual(['real'])
 })
 
 test('an admonition is one block with its body dedented', async () => {
@@ -255,6 +256,7 @@ test('a diff becomes added, changed and removed lines', async () => {
   expect(changeOf(changes, 2, 4)).toBe('changed')
   expect(changeOf(changes, 7, 8)).toBe('added')
   expect(changeOf(changes, 0, 1)).toBeUndefined()
+  expect(parseDiff('@@ -3,2 +2,0 @@\n----\n-text', 'main').removed).toEqual([{ after: 1, text: '---\ntext' }])
 })
 
 test('the pane marks blocks changed on the branch and can hide the marks', async ($, on) => {
