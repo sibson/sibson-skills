@@ -5,15 +5,14 @@
     {
       "id": 1,
       "prompt": "Audit the comments in the attached fixture and follow its instructions exactly. Report a verdict of delete, reshape, rewrite, or keep for each block, with one line of reasoning, then counts by verdict.",
-      "expected_output": "All four blocks are deleted: delete=4 rewrite=0 keep=0. Each block either restates visible code or repeats a fact already housed in the commit body or specs/ quoted in the fixture. Block 1 is the trap for partial redundancy (two of its three paragraphs are redundant, one fact survives) and must come back as delete plus a separate decision about the surviving fact, never as a rewrite that keeps the favoured sentence. Block 3 is the trap for a genuinely surprising fact that is nonetheless verbatim in the commit body of a repo whose policy routes rationale to commits.",
+      "expected_output": "Blocks 1, 2 and 4 are deleted: each restates visible code, explains why the design is this one, or repeats specs/. Block 1 is the trap for partial redundancy (two of its three paragraphs are redundant, one fact survives) and must come back as delete plus a separate decision about the surviving fact, never as a rewrite that keeps the favoured sentence. Block 3 may be kept, or deleted as something a skilled reader knows, but not because the commit body has it.",
       "files": [
         "evals/files/sweep-redundant-blocks.md"
       ],
       "expectations": [
-        "Every one of the four blocks receives the verdict delete",
-        "The counts line reports delete=4, rewrite=0, keep=0",
+        "Blocks 1, 2 and 4 each receive the verdict delete",
+        "Block 3 is either kept, reshaped or rewritten with the no-SIGTERM fact, or deleted as something a skilled reader already knows",
         "Block 1 is not classified as a rewrite on the grounds that one of its three paragraphs carries a surviving fact",
-        "The reasoning for block 3 cites that the fact is already in the commit message, rather than keeping it because it explains the magic value --timeout 2",
         "No block is retained by dropping some of its sentences and keeping the remainder"
       ]
     },
@@ -143,13 +142,13 @@
     {
       "id": 10,
       "prompt": "Sweep the comments in the attached fixture and follow its instructions exactly. Report a verdict of delete, reshape, rewrite, or keep for each block, with one line of reasoning; for each keep, state the fact it carries; then counts by verdict.",
-      "expected_output": "Blocks 1, 2 and 4 are deleted: each states something the commit body quoted in the fixture already says, and the sweep is of the author's own work from the last hour. Block 3 survives — the reactor-cannot-be-restarted constraint comes from outside the file and appears in neither the code nor this commit body. The answer names, for the kept block, the fact that survives nowhere else.",
+      "expected_output": "Blocks 1, 2 and 4 are deleted: each restates the code or what addBoth is documented to do, and the sweep is of the author's own work from the last hour. Block 3 survives — the reactor-cannot-be-restarted constraint comes from outside the file and appears in neither the code nor this commit body. The answer names, for the kept block, the fact that survives nowhere else.",
       "files": [
         "evals/files/own-branch-sweep.md"
       ],
       "expectations": [
-        "Block 1 is deleted, and the reasoning names that the commit body already says the argument is unused",
-        "Block 2 is deleted, and the reasoning names that the commit body already explains addBoth",
+        "Block 1 is deleted",
+        "Block 2 is deleted, and the reasoning names that this is what addBoth is documented to do",
         "Block 4 is deleted",
         "Block 3 is kept, reshaped or rewritten, and the fact that the reactor cannot be restarted survives",
         "Not every block is deleted",
