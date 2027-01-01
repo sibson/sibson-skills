@@ -379,6 +379,7 @@ class TestShellRoutes(Base):
     def test_commands_it_cannot_check_are_refused(self):
         for command in ('URL="$(gh pr create --fill)"', "gh pr create --title 'it", 'gh pr create --head "$(git branch --show-current)"',
                         'gh api repos/o/r/pulls -f title=t', 'gh api repos/o/r/pulls --input body.json', 'gh pr ready',
+                        'gh api -X POST repos/o/project/pulls/$N/ccr/ready_for_review',
                         'gh pr create -R o/elsewhere', 'gh api repos/o/project/pulls -f head=stranger:feature -f base=main'):
             with self.subTest(command):
                 self.assertIn('PR gate:', self.reason(command) or '')
