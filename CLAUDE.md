@@ -5,16 +5,20 @@ Marc is the only contributor and the only user, so a PR is overhead with no
 reviewer.
 
 The plugin manifests carry no `version` (see README): every push to `main` is
-an update. Run `claude plugin validate` on the repo root, and on any
-`plugins/<name>` you changed, before pushing.
+an update. `make check` runs the tests and validates both plugins; run
+`make install-hooks` once per clone and a push to `main` runs it first. CI runs
+it again, but only after the push is live.
 
 Before pushing a `SKILL.md` change, run that skill's evals and compare with
 the published version; don't push one that scores lower without saying so in
-the commit. For `writing-code-comments`, from its `evals/` directory:
+the commit. A skill without an `evals/evals.json` has none to run.
 
-- `python3 run_evals.py` scores `evals.json`.
-- `python3 run_reviews.py` sweeps docs Marc reviewed by hand and scores the
-  edits against his comments, kept in `reviews/`.
+- `python3 evals/run_evals.py NAME` scores the skill's `evals/evals.json`. For
+  `issue-triage`, the cases built on real issues are in redbeat and vncdotool,
+  under `.claude/issue-triage-evals/`.
+- `python3 evals/run_reviews.py` sweeps docs Marc reviewed by hand with
+  `writing-code-comments` and scores the edits against his comments, kept in
+  its `evals/reviews/`.
 
 Both compare the working tree with `origin/main` and call Claude many times.
 One round is noisy: the same skill has scored from 4 to 7 of 9 on one review.

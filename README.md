@@ -60,7 +60,7 @@ Every check is on unless the repository says otherwise in
 - `exempt`: more globs that do not count as code, such as `"generated/**"`.
 - `review_guide`: a file in the repository for the reviewer to follow.
 
-Run the hook tests with `python3 -m unittest discover -s hooks/tests`.
+Run every test with `make test`, or `make check` to validate the plugins too.
 
 ## Mods
 
