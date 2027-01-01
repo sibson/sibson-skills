@@ -426,7 +426,8 @@ class TestShellRoutes(Base):
         self.decide('feature')
         self.git('push', '-q', 'origin', 'feature:refs/pull/5/head')
         ready = ('gh pr ready 5 -R o/project', 'gh pr -R o/project ready 5', 'gh pr ready https://github.com/o/project/pull/5',
-                 'gh pr ready 5 2>&1 | tail -3', 'gh pr ready 5 > /dev/null')
+                 'gh pr ready 5 2>&1 | tail -3', 'gh pr ready 5 > /dev/null',
+                 'gh api -X POST repos/o/project/pulls/5/ccr/ready_for_review')
         for command in ready:
             self.assertIn('/simplify', self.reason(command))
         self.both()
