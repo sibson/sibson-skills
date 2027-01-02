@@ -1,3 +1,5 @@
+import json
+import subprocess
 import sys
 import unittest
 from unittest import mock
@@ -9,85 +11,112 @@ import triage_queue  # noqa: E402
 
 
 def issue(number, author="sibson", opened="2026-12-01T00:00:00Z", labels=()):
-    return {"number": number, "title": f"issue {number}", "body": "", "createdAt": opened,
-            "author": {"login": author}, "labels": {"nodes": [{"name": n} for n in labels]},
-            "comments": {"nodes": []}}
+    return {"number": number, "title": f"issue {number}", "body": "", "created_at": opened,
+            "user": {"login": author}, "labels": [{"name": n} for n in labels], "comments": 0}
 
 
 def pr(number, author="contrib", kind="User", draft=False, pushed="2026-12-02T00:00:00Z", replies=(),
-       rollup=None, files=("a.py",), opened="2026-12-02T00:00:00Z", closes=()):
-    return {"number": number, "title": f"pr {number}", "isDraft": draft, "mergeable": "MERGEABLE",
-            "headRefOid": "sha", "authorAssociation": "CONTRIBUTOR", "author": {"__typename": kind, "login": author},
-            "createdAt": opened, "closingIssuesReferences": {"nodes": list(closes)},
-            "files": {"nodes": [{"path": f, "additions": 1, "deletions": 0} for f in files]},
-            "commits": {"nodes": [{"commit": {"committedDate": pushed, "statusCheckRollup": rollup}}]},
-            "comments": {"nodes": [{"author": {"login": "sibson"}, "createdAt": at} for at in replies]},
-            "reviews": {"nodes": []}}
+       checks=(), files=("a.py",), opened="2026-12-02T00:00:00Z", closes=(), mergeable=True):
+    return {"number": number, "title": f"pr {number}", "draft": draft, "head": {"sha": "sha"}, "body": "",
+            "author_association": "CONTRIBUTOR", "user": {"type": kind, "login": author},
+            "created_at": opened, "updated_at": opened, "pushed": pushed,
+            "checks": list(checks), "check_state": triage_queue.backlog.check_state(checks),
+            "comments": [{"user": {"login": "sibson"}, "created_at": at} for at in replies], "reviews": [],
+            "closes": [i["number"] for i in closes], "linked": closes, "changed": files, "mergeable": mergeable}
+
+
+class FakeGh:
+    def __init__(self, prs):
+        self.routes = {}
+        for p in prs:
+            path = f"repos/a/b/pulls/{p['number']}"
+            self.routes[path] = {"mergeable": p["mergeable"]}
+            self.routes[f"{path}/files"] = [{"filename": f, "additions": 1, "deletions": 0} for f in p["changed"]]
+            self.routes |= {f"repos/a/b/issues/{i['number']}": i for i in p["linked"]}
+
+    def __call__(self, *args):
+        path = args[1].split("?")[0]
+        if path not in self.routes:
+            raise subprocess.CalledProcessError(1, ["gh", *args], stderr="HTTP 404")
+        return json.dumps([self.routes[path]] if "--slurp" in args else self.routes[path])
 
 
 def waiting(*prs):
     with mock.patch.object(triage_queue, "diff", return_value={"diff": "", "diff_truncated": False}), \
-            mock.patch.object(triage_queue, "author_activity", return_value={"days": 7, "prs": 1, "repos": 1}):
-        return triage_queue.waiting_prs({"pullRequests": {"nodes": list(prs)}}, "sibson", "a/b")
+            mock.patch.object(triage_queue, "author_activity", return_value={"days": 7, "prs": 1, "repos": 1}), \
+            mock.patch.object(triage_queue.backlog, "gh", FakeGh(prs)):
+        return triage_queue.waiting_prs({"issues": [], "pulls": list(prs)}, "sibson", "a/b")
 
 
-GREEN = {"state": "SUCCESS", "contexts": {"nodes": []}}
+GREEN = [{"name": "Lint", "state": "success", "url": "v"}]
 
 
 class WaitingPrsTest(unittest.TestCase):
     def test_maintainer_comment_after_push_is_the_authors_move(self):
-        got = waiting(pr(1, rollup=GREEN, replies=["2026-12-03T00:00:00Z"]),
-                      pr(2, rollup=GREEN, replies=["2026-12-01T00:00:00Z"]))
+        got = waiting(pr(1, checks=GREEN, replies=["2026-12-03T00:00:00Z"]),
+                      pr(2, checks=GREEN, replies=["2026-12-01T00:00:00Z"]))
         self.assertEqual([p["number"] for p in got], [2])
 
     def test_drafts_bots_and_own_prs_are_left_out(self):
-        got = waiting(pr(1, draft=True, rollup=GREEN), pr(2, kind="Bot", rollup=GREEN),
-                      pr(3, author="sibson", rollup=GREEN))
+        got = waiting(pr(1, draft=True, checks=GREEN), pr(2, kind="Bot", checks=GREEN),
+                      pr(3, author="sibson", checks=GREEN))
         self.assertEqual(got, [])
 
     def test_failing_checks_are_named(self):
-        rollup = {"state": "FAILURE", "contexts": {"nodes": [
-            {"__typename": "CheckRun", "name": "Tests", "conclusion": "FAILURE", "detailsUrl": "u"},
-            {"__typename": "CheckRun", "name": "Lint", "conclusion": "SUCCESS", "detailsUrl": "v"}]}}
-        self.assertEqual(waiting(pr(1, rollup=rollup))[0]["failing"], [{"name": "Tests", "url": "u"}])
+        got = waiting(pr(1, checks=[{"name": "Tests", "state": "failure", "url": "u"}, *GREEN]))[0]
+        self.assertEqual((got["checks"], got["failing"]), ("FAILURE", [{"name": "Tests", "url": "u"}]))
+
+    def test_least_recently_updated_pr_comes_first(self):
+        got = waiting(pr(1, checks=GREEN, opened="2026-12-05T00:00:00Z"), pr(2, checks=GREEN))
+        self.assertEqual([p["number"] for p in got], [2, 1])
+
+    def test_carries_mergeable_files_and_closed_issues(self):
+        got = waiting(pr(1, checks=GREEN, mergeable=False, closes=[issue(10)]))[0]
+        self.assertEqual((got["mergeable"], got["files"], [i["number"] for i in got["closes"]]),
+                         ("CONFLICTING", ["a.py +1/-0"], [10]))
+
+    def test_a_closing_number_that_names_no_issue_is_dropped(self):
+        named = pr(1, checks=GREEN, closes=[issue(10), issue(11) | {"pull_request": {}}])
+        named["closes"].append(99999)
+        self.assertEqual([i["number"] for i in waiting(named)[0]["closes"]], [10])
 
     def test_prs_sharing_a_file_name_each_other(self):
-        got = waiting(pr(1, rollup=GREEN, files=["x.py"]), pr(2, rollup=GREEN, files=["x.py", "y.py"]),
-                      pr(3, rollup=GREEN, files=["z.py"]))
+        got = waiting(pr(1, checks=GREEN, files=["x.py"]), pr(2, checks=GREEN, files=["x.py", "y.py"]),
+                      pr(3, checks=GREEN, files=["z.py"]))
         self.assertEqual({p["number"]: p["shares_files_with"] for p in got}, {1: [2], 2: [1], 3: []})
 
     def test_pr_within_two_days_of_a_maintainer_issue_is_a_drive_by(self):
-        got = waiting(pr(1, rollup=GREEN, opened="2026-12-01T06:00:00Z", closes=[issue(10)]),
-                      pr(2, rollup=GREEN, opened="2026-12-05T00:00:00Z", closes=[issue(11)]),
-                      pr(3, rollup=GREEN, opened="2026-12-01T06:00:00Z", closes=[issue(12, author="reporter")]),
-                      pr(4, rollup=GREEN))
+        got = waiting(pr(1, checks=GREEN, opened="2026-12-01T06:00:00Z", closes=[issue(10)]),
+                      pr(2, checks=GREEN, opened="2026-12-05T00:00:00Z", closes=[issue(11)]),
+                      pr(3, checks=GREEN, opened="2026-12-01T06:00:00Z", closes=[issue(12, author="reporter")]),
+                      pr(4, checks=GREEN))
         self.assertEqual({p["number"]: (p["on_maintainer_issue"], p["hours_after_issue"], p["drive_by"])
                           for p in got},
                          {1: ([10], 6.0, True), 2: ([11], 96.0, False), 3: ([], 6.0, False), 4: ([], None, False)})
 
     def test_help_wanted_or_good_first_issue_opens_a_maintainer_issue(self):
-        got = waiting(pr(1, rollup=GREEN, opened="2026-12-01T06:00:00Z", closes=[issue(10, labels=["help wanted"])]),
-                      pr(2, rollup=GREEN, opened="2026-12-01T06:00:00Z", closes=[issue(11, labels=["good first issue"])]),
-                      pr(3, rollup=GREEN, opened="2026-12-05T00:00:00Z", closes=[issue(12, labels=["bug"])]))
+        got = waiting(pr(1, checks=GREEN, opened="2026-12-01T06:00:00Z", closes=[issue(10, labels=["help wanted"])]),
+                      pr(2, checks=GREEN, opened="2026-12-01T06:00:00Z", closes=[issue(11, labels=["good first issue"])]),
+                      pr(3, checks=GREEN, opened="2026-12-05T00:00:00Z", closes=[issue(12, labels=["bug"])]))
         self.assertEqual({p["number"]: (p["on_maintainer_only_issue"], p["drive_by"]) for p in got},
                          {1: ([], False), 2: ([], False), 3: ([12], False)})
 
     def test_issue_named_only_in_the_title_is_cited_not_linked(self):
-        titled = pr(1, rollup=GREEN)
+        titled = pr(1, checks=GREEN)
         titled["title"] = "fix(cli): reject bad --warp (#641)"
-        got = waiting(titled, pr(2, rollup=GREEN, closes=[issue(10)]))
+        got = waiting(titled, pr(2, checks=GREEN, closes=[issue(10)]))
         self.assertEqual({p["number"]: (p["no_linked_issue"], p["cited_issues"]) for p in got},
                          {1: (True, [641]), 2: (False, [])})
 
     def test_a_huge_number_in_the_body_is_ignored_not_fatal(self):
-        long = pr(1, rollup=GREEN)
+        long = pr(1, checks=GREEN)
         long["body"] = "#" + "9" * 5000 + " and #12"
         self.assertEqual(waiting(long)[0]["cited_issues"], [12])
 
     def test_feature_without_accepted_is_named(self):
-        got = waiting(pr(1, rollup=GREEN, closes=[issue(10, author="reporter", labels=["enhancement"])]),
-                      pr(2, rollup=GREEN, closes=[issue(11, author="reporter", labels=["enhancement", "accepted"])]),
-                      pr(3, rollup=GREEN, closes=[issue(12, author="reporter", labels=["bug"])]))
+        got = waiting(pr(1, checks=GREEN, closes=[issue(10, author="reporter", labels=["enhancement"])]),
+                      pr(2, checks=GREEN, closes=[issue(11, author="reporter", labels=["enhancement", "accepted"])]),
+                      pr(3, checks=GREEN, closes=[issue(12, author="reporter", labels=["bug"])]))
         self.assertEqual({p["number"]: p["unaccepted_feature"] for p in got}, {1: [10], 2: [], 3: []})
 
 
@@ -106,12 +135,12 @@ class PrLimitTest(unittest.TestCase):
 
 class AuthorActivityTest(unittest.TestCase):
     def test_counts_prs_and_distinct_repos(self):
-        found = '[{"repository":{"nameWithOwner":"a/x"}},{"repository":{"nameWithOwner":"a/x"}},' \
-                '{"repository":{"nameWithOwner":"b/y"}}]'
+        found = '[{"total_count":3,"items":[{"repository_url":"a/x"},{"repository_url":"a/x"},' \
+                '{"repository_url":"b/y"}]}]'
         with mock.patch.object(triage_queue.backlog, "gh", return_value=found) as gh:
             got = triage_queue.author_activity("someone", triage_queue.when("2026-12-15T00:00:00Z"))
         self.assertEqual(got, {"days": 7, "prs": 3, "repos": 2})
-        self.assertIn(">=2026-12-08", gh.call_args.args)
+        self.assertIn("q=author:someone type:pr created:>=2026-12-08", gh.call_args.args)
 
 
 class CapDiffTest(unittest.TestCase):

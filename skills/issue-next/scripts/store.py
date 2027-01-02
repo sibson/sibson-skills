@@ -73,24 +73,19 @@ def fingerprint(*parts: str | None) -> str:
 
 
 def _last_id(node: dict, key: str) -> str | None:
-    nodes = (node.get(key) or {}).get("nodes") or []
-    return nodes[-1]["id"] if nodes else None
+    nodes = node.get(key)
+    return nodes[-1]["node_id"] if nodes else None
 
 
-def issue_fingerprint(node: dict) -> str:
-    labels = ",".join(sorted(lbl["name"] for lbl in node["labels"]["nodes"]))
-    prs = (node.get("closedByPullRequestsReferences") or {}).get("nodes") or []
-    pr_state = ",".join(f"{p['number']}:{p['state']}" for p in sorted(prs, key=lambda p: p["number"]))
-    return fingerprint(labels, (node.get("milestone") or {}).get("title"), node.get("lastEditedAt"),
-                       _last_id(node, "comments"), pr_state)
+def issue_fingerprint(issue: dict, closed_by: list[int]) -> str:
+    labels = ",".join(sorted(lbl["name"] for lbl in issue["labels"]))
+    return fingerprint(labels, (issue["milestone"] or {}).get("title"), issue["title"], issue["body"],
+                       _last_id(issue, "comments"), ",".join(map(str, sorted(closed_by))))
 
 
-def pr_fingerprint(node: dict) -> str:
-    commits = (node.get("commits") or {}).get("nodes") or []
-    rollup = commits[-1]["commit"].get("statusCheckRollup") if commits else None
-    milestone = (node.get("milestone") or {}).get("title")
-    return fingerprint("PR", node.get("headRefOid"), (rollup or {}).get("state"), node.get("lastEditedAt"),
-                       _last_id(node, "comments"), _last_id(node, "reviews"), *([milestone] if milestone else []))
+def pr_fingerprint(pr: dict) -> str:
+    return fingerprint("PR", pr["head"]["sha"], pr.get("check_state"), pr["title"], pr["body"],
+                       _last_id(pr, "comments"), _last_id(pr, "reviews"), (pr["milestone"] or {}).get("title"))
 
 
 def needs_scoring(store: dict, current: dict[str, str]) -> list[str]:
@@ -133,14 +128,15 @@ def record_pick(store: dict, number: str) -> None:
     latest["picked"] = str(number)
 
 
-def gathered(pages: list[dict]) -> dict[str, tuple[str, str]]:
-    out = {}
-    for page in pages:
-        repo = page["data"]["repository"]
-        for node in repo.get("issues", {}).get("nodes", []):
-            out[str(node["number"])] = (node["updatedAt"], issue_fingerprint(node))
-        for node in repo.get("pullRequests", {}).get("nodes", []):
-            out[str(node["number"])] = (node["updatedAt"], pr_fingerprint(node))
+def gathered(data: dict) -> dict[str, tuple[str, str]]:
+    out = {str(pr["number"]): (pr["updated_at"], pr_fingerprint(pr)) for pr in data["pulls"]}
+    closed_by: dict[int, list[int]] = {}
+    for pr in data["pulls"]:
+        for number in pr["closes"]:
+            closed_by.setdefault(number, []).append(pr["number"])
+    for issue in data["issues"]:
+        out[str(issue["number"])] = (issue["updated_at"],
+                                     issue_fingerprint(issue, closed_by.get(issue["number"], [])))
     return out
 
 
@@ -164,8 +160,7 @@ def main(argv: list[str] | None = None) -> int:
     path = store_path(args.repo, args.root)
     try:
         if args.cmd == "fingerprints":
-            raw = json.loads(args.file.read_text())
-            items = gathered(raw if isinstance(raw, list) else [raw])
+            items = gathered(json.loads(args.file.read_text()))
             keep = {n.strip().lstrip("#") for n in args.only.split(",") if n.strip()}
             missing = keep - set(items)
             if missing:
