@@ -17,6 +17,7 @@ MERGEABLE = {True: "MERGEABLE", False: "CONFLICTING", None: "UNKNOWN"}
 
 when = backlog.when
 
+
 def batch(gathered: dict, maintainer: str, size: int) -> list[dict]:
     picked = sorted((i for i in gathered["issues"] if backlog.untriaged(i, maintainer)),
                     key=lambda i: i["updated_at"])
@@ -160,9 +161,7 @@ def waiting_prs(gathered: dict, maintainer: str, repo: str, now: datetime | None
             continue
         awaiting = []
         if pr["check_state"] is None:
-            runs = backlog.gh("run", "list", "--repo", repo, "--commit", pr["head"]["sha"],
-                              "--status", "action_required", "--json", "name")
-            awaiting = [r["name"] for r in json.loads(runs or "[]")]
+            awaiting = [r["name"] for r in backlog.awaiting_runs(repo, pr["head"]["sha"])]
         path = f"repos/{repo}/pulls/{pr['number']}"
         files = backlog.paged(f"{path}/files?per_page=100")
         issues = linked_issues(repo, pr["closes"], known)

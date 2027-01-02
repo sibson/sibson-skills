@@ -173,15 +173,18 @@ def sidelined(pr: dict, maintainer: str) -> str | None:
     return "draft" if pr["draft"] else None
 
 
+def awaiting_runs(repo: str, sha: str) -> list[dict]:
+    runs = gh("run", "list", "--repo", repo, "--commit", sha, "--status", "action_required", "--json", "name")
+    return json.loads(runs or "[]")
+
+
 def pr_status(pr: dict, maintainer: str, repo: str) -> str:
     if aside := sidelined(pr, maintainer):
         return aside
     if pr["check_state"] == "FAILURE" or awaits_author(pr, maintainer):
         return "author"
     if pr["check_state"] is None and pr["author_association"] in FIRST_TIMERS:
-        waiting = gh("run", "list", "--repo", repo, "--commit", pr["head"]["sha"],
-                     "--status", "action_required", "--json", "databaseId")
-        if json.loads(waiting or "[]"):
+        if awaiting_runs(repo, pr["head"]["sha"]):
             return "ci"
     return "ready"
 

@@ -130,9 +130,13 @@ def record_pick(store: dict, number: str) -> None:
 
 def gathered(data: dict) -> dict[str, tuple[str, str]]:
     out = {str(pr["number"]): (pr["updated_at"], pr_fingerprint(pr)) for pr in data["pulls"]}
+    closed_by: dict[int, list[int]] = {}
+    for pr in data["pulls"]:
+        for number in pr["closes"]:
+            closed_by.setdefault(number, []).append(pr["number"])
     for issue in data["issues"]:
-        closed_by = [pr["number"] for pr in data["pulls"] if issue["number"] in pr["closes"]]
-        out[str(issue["number"])] = (issue["updated_at"], issue_fingerprint(issue, closed_by))
+        out[str(issue["number"])] = (issue["updated_at"],
+                                     issue_fingerprint(issue, closed_by.get(issue["number"], [])))
     return out
 
 
