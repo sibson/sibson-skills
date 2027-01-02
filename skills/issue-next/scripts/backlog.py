@@ -6,6 +6,7 @@ import re
 import subprocess
 import sys
 from collections.abc import Collection
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -90,17 +91,21 @@ def check_state(checks: Collection[dict]) -> str | None:
     return "FAILURE" if states & FAILED else "PENDING" if "pending" in states else "SUCCESS"
 
 
+def comments(repo: str, number: int) -> list[dict]:
+    return paged(f"repos/{repo}/issues/{number}/comments?per_page=100")
+
+
 def with_comments(repo: str, issue: dict) -> dict:
-    found = paged(f"repos/{repo}/issues/{issue['number']}/comments?per_page=100") if issue["comments"] else []
+    found = comments(repo, issue["number"]) if issue["comments"] else []
     return issue | {"comments": found}
 
 
 def with_activity(repo: str, pr: dict) -> dict:
     number, sha = pr["number"], pr["head"]["sha"]
     ran = checks(repo, sha)
-    return pr | {"pushed": api(f"repos/{repo}/commits/{sha}")["commit"]["committer"]["date"],
+    return pr | {"pushed": api(f"repos/{repo}/git/commits/{sha}")["committer"]["date"],
                  "checks": ran, "check_state": check_state(ran),
-                 "comments": paged(f"repos/{repo}/issues/{number}/comments?per_page=100"),
+                 "comments": comments(repo, number),
                  "reviews": paged(f"repos/{repo}/pulls/{number}/reviews?per_page=100")}
 
 
@@ -109,8 +114,10 @@ def gather(repo: str, maintainer: str) -> dict:
     oldest_first = "state=open&per_page=100&sort=created&direction=asc"
     issues = [i for i in paged(f"repos/{repo}/issues?{oldest_first}") if "pull_request" not in i]
     pulls = [pr | {"closes": closes(pr, repo, links)} for pr in api(f"repos/{repo}/pulls?{oldest_first}")]
-    return {"links_from_pr_text": links is None, "issues": [with_comments(repo, i) for i in issues],
-            "pulls": [pr if sidelined(pr, maintainer) else with_activity(repo, pr) for pr in pulls]}
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        issues = list(pool.map(lambda i: with_comments(repo, i), issues))
+        pulls = list(pool.map(lambda pr: pr if sidelined(pr, maintainer) else with_activity(repo, pr), pulls))
+    return {"links_from_pr_text": links is None, "issues": issues, "pulls": pulls}
 
 
 def login(node: dict | None) -> str:
@@ -139,9 +146,13 @@ def untriaged(issue: dict, maintainer: str) -> bool:
     return not is_claude(issue.get("body"), login(issue), maintainer)
 
 
+def when(ts: str) -> datetime:
+    return datetime.fromisoformat(ts.replace("Z", "+00:00"))
+
+
 def quiet(issue: dict, maintainer: str, cutoff: datetime) -> bool:
     c = newest_comment(issue)
-    if not c or login(c) != maintainer or datetime.fromisoformat(c["created_at"].replace("Z", "+00:00")) > cutoff:
+    if not c or login(c) != maintainer or when(c["created_at"]) > cutoff:
         return False
     if "needs-info" in labels(issue) and is_claude(c["body"], login(c), maintainer):
         return True
@@ -286,8 +297,12 @@ def thread(item: dict, kind: str) -> dict:
     return {"number": item["number"], "kind": kind, "title": item["title"],
             "labels": [lbl["name"] for lbl in item["labels"]],
             "body": (item["body"] or "")[:3000],
-            "comments": [{"author": login(c), "date": c["created_at"][:10], "body": c["body"][:2000]}
-                         for c in item["comments"][-3:]]}
+            "comments": last_comments(item, 2000)}
+
+
+def last_comments(item: dict, limit: int) -> list[dict]:
+    return [{"author": login(c), "date": c["created_at"][:10], "body": c["body"][:limit]}
+            for c in item["comments"][-3:]]
 
 
 def _ticked(line: str) -> list[str]:
@@ -399,9 +414,9 @@ def main(argv: list[str] | None = None) -> int:
         stale = store.needs_scoring(data, fps)
         seen = history(data, ranked)
 
-    found = {str(item["number"]): thread(item, kind) for kind, key in (("issue", "issues"), ("pr", "pulls"))
-             for item in gathered[key] if str(item["number"]) in stale}
-    threads = [found[n] for n in stale]
+    by_number = {str(item["number"]): (item, kind) for kind, key in (("issue", "issues"), ("pr", "pulls"))
+                 for item in gathered[key]}
+    threads = [thread(*by_number[n]) for n in stale]
 
     release = last_release()
     rank_args = ["--repo", args.repo, "--root", str(args.root), "--updated", str(args.out / "updated.json"),

@@ -15,9 +15,7 @@ PROCESS_LABELS = sorted(backlog.TRIAGE_LABELS)
 MERGEABLE = {True: "MERGEABLE", False: "CONFLICTING", None: "UNKNOWN"}
 
 
-def when(ts: str) -> datetime:
-    return datetime.fromisoformat(ts.replace("Z", "+00:00"))
-
+when = backlog.when
 
 def batch(gathered: dict, maintainer: str, size: int) -> list[dict]:
     picked = sorted((i for i in gathered["issues"] if backlog.untriaged(i, maintainer)),
@@ -90,9 +88,12 @@ def author_activity(login: str, now: datetime) -> dict:
 OPEN_TO_OUTSIDERS = {"help wanted", "good first issue"}
 
 
-def linked_issues(repo: str, numbers: list[int]) -> list[dict]:
+def linked_issues(repo: str, numbers: list[int], known: dict[int, dict]) -> list[dict]:
     out = []
     for number in numbers:
+        if number in known:
+            out.append(known[number])
+            continue
         try:
             issue = backlog.api(f"repos/{repo}/issues/{number}")
         except subprocess.CalledProcessError:
@@ -119,8 +120,7 @@ def follow_up(pr: dict, issues: list[dict], maintainer: str) -> dict:
 def closed_issue(i: dict) -> dict:
     return {"number": i["number"], "title": i["title"], "opened": i["created_at"][:10],
             "author": backlog.login(i), "labels": sorted(backlog.labels(i)), "body": (i["body"] or "")[:2500],
-            "comments": [{"author": backlog.login(c), "date": c["created_at"][:10], "body": c["body"][:1500]}
-                         for c in i["comments"][-3:]]}
+            "comments": backlog.last_comments(i, 1500)}
 
 
 DIFF_LINES = 600
@@ -151,7 +151,8 @@ def diff(repo: str, number: int) -> dict:
 
 def waiting_prs(gathered: dict, maintainer: str, repo: str, now: datetime | None = None) -> list[dict]:
     now = now or datetime.now(timezone.utc)
-    out = []
+    out, activity = [], {}
+    known = {i["number"]: i for i in gathered["issues"]}
     for pr in sorted(gathered["pulls"], key=lambda pr: pr["updated_at"]):
         if backlog.sidelined(pr, maintainer) or (pr["user"] or {}).get("type") == "Bot":
             continue
@@ -164,15 +165,18 @@ def waiting_prs(gathered: dict, maintainer: str, repo: str, now: datetime | None
             awaiting = [r["name"] for r in json.loads(runs or "[]")]
         path = f"repos/{repo}/pulls/{pr['number']}"
         files = backlog.paged(f"{path}/files?per_page=100")
-        issues = linked_issues(repo, pr["closes"])
+        issues = linked_issues(repo, pr["closes"], known)
         fails = failing(pr["checks"])
+        author = backlog.login(pr)
+        if author not in activity:
+            activity[author] = author_activity(author, now)
         out.append({
             "number": pr["number"], "title": pr["title"], "author": backlog.login(pr),
             "first_timer": pr["author_association"] in backlog.FIRST_TIMERS,
             "opened": pr["created_at"][:10], "body": (pr["body"] or "")[:2500],
             "closes": [closed_issue(i) for i in issues],
             **follow_up(pr, issues, maintainer),
-            "author_activity": author_activity(backlog.login(pr), now),
+            "author_activity": activity[author],
             "pushed": pr["pushed"][:10], "mergeable": MERGEABLE[backlog.api(path)["mergeable"]],
             "checks": pr["check_state"] or ("ACTION_REQUIRED" if awaiting else "NONE"),
             "failing": fails, "failed_tests": job_failures(repo, fails[0]["url"]) if fails else [],

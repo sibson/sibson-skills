@@ -45,7 +45,7 @@ def waiting(*prs):
     with mock.patch.object(triage_queue, "diff", return_value={"diff": "", "diff_truncated": False}), \
             mock.patch.object(triage_queue, "author_activity", return_value={"days": 7, "prs": 1, "repos": 1}), \
             mock.patch.object(triage_queue.backlog, "gh", FakeGh(prs)):
-        return triage_queue.waiting_prs({"pulls": list(prs)}, "sibson", "a/b")
+        return triage_queue.waiting_prs({"issues": [], "pulls": list(prs)}, "sibson", "a/b")
 
 
 GREEN = [{"name": "Lint", "state": "success", "url": "v"}]

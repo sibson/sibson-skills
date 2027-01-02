@@ -94,7 +94,7 @@ def routes(*prs, runs=(check_run("success"),), statuses=()):
         "issues/10/comments": [],
         "pulls": list(prs),
         "pulls/10/reviews": [],
-        "commits/abc": {"commit": {"committer": {"date": AT}}},
+        "git/commits/abc": {"committer": {"date": AT}},
         "commits/abc/check-runs": {"check_runs": list(runs)},
         "commits/abc/status": {"statuses": list(statuses)},
     }
