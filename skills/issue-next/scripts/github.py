@@ -37,7 +37,7 @@ def paged(path: str, key: str | None = None) -> list:
 
 def closing_numbers(text: str | None, repo: str) -> list[int]:
     found = [int(n) for other, n in CLOSING.findall(text or "") if other.lower() in ("", repo.lower())]
-    return list(dict.fromkeys(found))
+    return list(dict.fromkeys(found))[:5]
 
 
 def author(item: dict) -> dict | None:
