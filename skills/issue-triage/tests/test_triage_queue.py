@@ -106,12 +106,12 @@ class PrLimitTest(unittest.TestCase):
 
 class AuthorActivityTest(unittest.TestCase):
     def test_counts_prs_and_distinct_repos(self):
-        found = '[{"repository":{"nameWithOwner":"a/x"}},{"repository":{"nameWithOwner":"a/x"}},' \
-                '{"repository":{"nameWithOwner":"b/y"}}]'
+        found = '[{"total_count":3,"items":[{"repository_url":"a/x"},{"repository_url":"a/x"},' \
+                '{"repository_url":"b/y"}]}]'
         with mock.patch.object(triage_queue.backlog, "gh", return_value=found) as gh:
             got = triage_queue.author_activity("someone", triage_queue.when("2026-12-15T00:00:00Z"))
         self.assertEqual(got, {"days": 7, "prs": 3, "repos": 2})
-        self.assertIn(">=2026-12-08", gh.call_args.args)
+        self.assertIn("q=author:someone type:pr created:>=2026-12-08", gh.call_args.args)
 
 
 class CapDiffTest(unittest.TestCase):

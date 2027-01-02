@@ -9,6 +9,7 @@ from collections.abc import Collection
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import github
 import rank
 import store
 
@@ -33,8 +34,7 @@ QUERY = """query($owner:String!,$name:String!,$cursor:String){repository(owner:$
     closingIssuesReferences(first:5){nodes{number}}}}}}"""
 
 
-def gh(*args: str) -> str:
-    return subprocess.run(["gh", *args], capture_output=True, text=True, check=True).stdout
+gh = github.gh
 
 
 def run_cli(main) -> None:
@@ -45,13 +45,17 @@ def run_cli(main) -> None:
 
 
 def gather(repo: str) -> list[dict]:
+    return github.graphql_or_rest(lambda: gather_graphql(repo), lambda: github.gather(repo))
+
+
+def gather_graphql(repo: str) -> list[dict]:
     owner, name = repo.split("/", 1)
     pages, cursor = [], None
     while True:
         args = ["api", "graphql", "-f", f"query={QUERY}", "-f", f"owner={owner}", "-f", f"name={name}"]
         if cursor:
             args += ["-f", f"cursor={cursor}"]
-        page = json.loads(gh(*args))
+        page = json.loads(github.gh(*args))
         pages.append(page)
         info = page["data"]["repository"]["issues"]["pageInfo"]
         if not info["hasNextPage"]:
@@ -241,12 +245,13 @@ def last_release() -> tuple[str, str] | None:
 
 
 def thread(repo: str, number: str, kind: str) -> dict:
-    view = json.loads(gh(kind, "view", number, "--repo", repo, "--json", "title,body,labels,comments"))
+    view = github.get(f"repos/{repo}/issues/{number}")
+    comments = github.paged(f"repos/{repo}/issues/{number}/comments?per_page=100")
     return {"number": int(number), "kind": kind, "title": view["title"],
             "labels": [lbl["name"] for lbl in view["labels"]],
             "body": (view["body"] or "")[:3000],
-            "comments": [{"author": c["author"]["login"], "date": c["createdAt"][:10], "body": c["body"][:2000]}
-                         for c in view["comments"][-3:]]}
+            "comments": [{"author": (github.author(c) or {}).get("login"), "date": c["created_at"][:10],
+                          "body": (c["body"] or "")[:2000]} for c in comments[-3:]]}
 
 
 def _ticked(line: str) -> list[str]:
@@ -389,6 +394,7 @@ def main(argv: list[str] | None = None) -> int:
 
     summary = {
         "repo": args.repo,
+        "links_from_pr_text": bool(pages[0].get("linksFromText")),
         "release": {"tag": release[0], "date": release[1]} if release else None,
         "release_section": project["release_section"],
         "blocker_rule": bool(args.blocker_label or args.blocker_milestone),

@@ -9,6 +9,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "issue-next" / "scripts"))
 
 import backlog  # noqa: E402
+import github  # noqa: E402
 
 PROCESS_LABELS = sorted(backlog.TRIAGE_LABELS)
 
@@ -96,12 +97,13 @@ ACTIVITY_DAYS = 7
 def author_activity(login: str, now: datetime) -> dict:
     since = (now - timedelta(days=ACTIVITY_DAYS)).date().isoformat()
     try:
-        found = json.loads(backlog.gh("search", "prs", "--author", login, "--created", f">={since}",
-                                      "--limit", "300", "--json", "repository") or "[]")
+        found = json.loads(backlog.gh("api", "-X", "GET", "search/issues", "--paginate", "--slurp",
+                                      "-F", "per_page=100",
+                                      "-f", f"q=author:{login} type:pr created:>={since}"))
     except subprocess.CalledProcessError:
         return {"days": ACTIVITY_DAYS, "prs": None, "repos": None}
-    return {"days": ACTIVITY_DAYS, "prs": len(found),
-            "repos": len({p["repository"]["nameWithOwner"] for p in found})}
+    return {"days": ACTIVITY_DAYS, "prs": found[0]["total_count"],
+            "repos": len({p["repository_url"] for page in found for p in page["items"]})}
 
 
 OPEN_TO_OUTSIDERS = {"help wanted", "good first issue"}
@@ -155,7 +157,8 @@ def cap_diff(text: str) -> dict:
 
 def diff(repo: str, number: int) -> dict:
     try:
-        return cap_diff(backlog.gh("pr", "diff", str(number), "--repo", repo))
+        return cap_diff(backlog.gh("api", f"repos/{repo}/pulls/{number}",
+                                   "-H", "Accept: application/vnd.github.v3.diff"))
     except subprocess.CalledProcessError:
         return {"diff": None, "diff_truncated": False}
 
@@ -226,12 +229,15 @@ def main(argv: list[str] | None = None) -> int:
     owner, name = repo.split("/", 1)
 
     pages = backlog.gather(repo)
-    data = json.loads(backlog.gh("api", "graphql", "-f", f"query={PR_QUERY}",
-                                 "-f", f"owner={owner}", "-f", f"name={name}"))["data"]["repository"]
+    data = github.graphql_or_rest(
+        lambda: json.loads(github.gh("api", "graphql", "-f", f"query={PR_QUERY}",
+                                     "-f", f"owner={owner}", "-f", f"name={name}"))["data"]["repository"],
+        lambda: github.pr_details(repo))
     now = datetime.now(timezone.utc)
     present = {lbl["name"] for lbl in data["labels"]["nodes"]}
     summary = {
         "repo": repo, "maintainer": maintainer, "session_name": project.get("session_name"),
+        "links_from_pr_text": bool(data.get("linksFromText")),
         "batch": batch(pages, maintainer, args.size),
         "prs_waiting": waiting_prs(data, maintainer, repo, now),
         "overdue": overdue(pages, maintainer, now, project.get("overdue_days", 90)),

@@ -46,8 +46,9 @@ Labels, linked PRs and later comments are hindsight and must not move the
 score. Fetch the comments with timestamps and drop the later ones before
 reading:
 
-    gh issue view N --repo OWNER/NAME --json body,comments \
-      --jq '{body, comments: [.comments[] | select(.createdAt < "BEFORE") | .body]}'
+    gh api repos/OWNER/NAME/issues/N --jq .body
+    gh api repos/OWNER/NAME/issues/N/comments --paginate \
+      --jq '.[] | select(.created_at < "BEFORE") | .body'
 
 GitHub returns the body as last edited, so a body rewritten after the pick
 leaks hindsight that this filter cannot remove. Score what the body says, and
