@@ -159,9 +159,9 @@ machine. Worktrees on the machine share it. Cloud sessions and other machines
 start unscored; that is accepted.
 
 Each entry: issue or PR number, urgency, impact, uncertainty, reason, and a
-fingerprint of what scoring reads: for an issue its labels, milestone, body
-edit time, newest comment id and linked PR state; for a PR its head commit,
-check state, milestone, body edit time and newest comment and review ids. An
+fingerprint of what scoring reads: for an issue its labels, milestone, title,
+body, newest comment id and linked PRs; for a PR its head commit, check state,
+milestone, title, body and newest comment and review ids. An
 entry is re-scored when its fingerprint changes; a cross-reference or
 subscription alone does not change it. New items are scored; closed items are
 dropped.

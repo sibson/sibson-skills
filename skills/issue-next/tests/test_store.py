@@ -52,47 +52,38 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in self.root.iterdir()), [self.path.name])
 
     def issue(self, **over):
-        node = {"number": 7, "updatedAt": "2026-12-01T00:00:00Z", "lastEditedAt": None, "milestone": None,
-                "labels": {"nodes": [{"name": "bug"}, {"name": "confirmed"}]},
-                "comments": {"nodes": [{"id": "c1"}]},
-                "closedByPullRequestsReferences": {"nodes": []}}
-        node.update(over)
-        return node
+        return {"number": 7, "title": "t", "body": "b", "updated_at": "2026-12-01T00:00:00Z", "milestone": None,
+                "labels": [{"name": "bug"}, {"name": "confirmed"}], "comments": [{"node_id": "c1"}]} | over
 
     def test_issue_fingerprint_changes_with_what_scoring_reads(self):
-        base = store.issue_fingerprint(self.issue())
-        for over in ({"labels": {"nodes": [{"name": "bug"}]}},
+        base = store.issue_fingerprint(self.issue(), [])
+        for over in ({"labels": [{"name": "bug"}]},
                      {"milestone": {"title": "2.1"}},
-                     {"lastEditedAt": "2026-12-02T00:00:00Z"},
-                     {"comments": {"nodes": [{"id": "c1"}, {"id": "c2"}]}},
-                     {"closedByPullRequestsReferences": {"nodes": [{"number": 20, "state": "OPEN"}]}}):
-            self.assertNotEqual(base, store.issue_fingerprint(self.issue(**over)), over)
+                     {"title": "edited"},
+                     {"body": "edited"},
+                     {"comments": [{"node_id": "c1"}, {"node_id": "c2"}]}):
+            self.assertNotEqual(base, store.issue_fingerprint(self.issue(**over), []), over)
+        self.assertNotEqual(base, store.issue_fingerprint(self.issue(), [20]))
 
     def test_issue_fingerprint_ignores_updated_at_and_label_order(self):
-        base = store.issue_fingerprint(self.issue())
-        self.assertEqual(base, store.issue_fingerprint(self.issue(updatedAt="2026-12-09T00:00:00Z")))
+        base = store.issue_fingerprint(self.issue(), [])
+        self.assertEqual(base, store.issue_fingerprint(self.issue(updated_at="2026-12-09T00:00:00Z"), []))
         self.assertEqual(base, store.issue_fingerprint(
-            self.issue(labels={"nodes": [{"name": "confirmed"}, {"name": "bug"}]})))
+            self.issue(labels=[{"name": "confirmed"}, {"name": "bug"}]), []))
 
     def test_pr_fingerprint_changes_with_push_checks_and_review(self):
         def pr(**over):
-            node = {"headRefOid": "a", "lastEditedAt": None, "comments": {"nodes": []},
-                    "reviews": {"nodes": []},
-                    "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "PENDING"}}}]}}
-            node.update(over)
-            return node
+            return {"title": "t", "body": "b", "head": {"sha": "a"}, "comments": [], "reviews": [],
+                    "milestone": None, "check_state": "PENDING"} | over
         base = store.pr_fingerprint(pr())
-        self.assertEqual(base, store.pr_fingerprint(pr(updatedAt="later")))
-        for over in ({"headRefOid": "b"},
-                     {"commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "SUCCESS"}}}]}},
-                     {"reviews": {"nodes": [{"id": "r1"}]}},
-                     {"comments": {"nodes": [{"id": "c1"}]}},
+        self.assertEqual(base, store.pr_fingerprint(pr(updated_at="later")))
+        for over in ({"head": {"sha": "b"}},
+                     {"check_state": "SUCCESS"},
+                     {"reviews": [{"node_id": "r1"}]},
+                     {"comments": [{"node_id": "c1"}]},
+                     {"body": "edited"},
                      {"milestone": {"title": "2.1"}}):
             self.assertNotEqual(base, store.pr_fingerprint(pr(**over)), over)
-
-    def test_pr_without_a_milestone_keeps_its_stored_fingerprint(self):
-        node = {"headRefOid": "a", "lastEditedAt": None, "milestone": None}
-        self.assertEqual(store.pr_fingerprint(node), store.fingerprint("PR", "a", None, None, None, None))
 
     def test_needs_scoring_new_and_changed(self):
         data = store.load(self.path)
@@ -191,24 +182,20 @@ class FingerprintsCliTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def test_fingerprints_from_graphql_pages(self):
-        page = {"data": {"repository": {
-            "issues": {"nodes": [
-                {"number": 7, "updatedAt": "2026-12-01T00:00:00Z", "comments": {"nodes": [{"id": "c7"}]},
-                 "labels": {"nodes": []},
-                 "closedByPullRequestsReferences": {"nodes": [{"number": 20, "state": "OPEN"}]}},
-                {"number": 8, "updatedAt": "2026-12-02T00:00:00Z", "comments": {"nodes": []},
-                 "labels": {"nodes": []}, "closedByPullRequestsReferences": {"nodes": []}}]},
-            "pullRequests": {"nodes": [
-                {"number": 20, "updatedAt": "2026-12-03T00:00:00Z", "comments": {"nodes": []}}]}}}}
+    def test_fingerprints_from_gathered_items(self):
+        def item(number, day, **over):
+            return {"number": number, "title": "t", "body": "b", "updated_at": f"2026-12-0{day}T00:00:00Z",
+                    "milestone": None, "labels": [], "comments": []} | over
+        data = {"issues": [item(7, 1, comments=[{"node_id": "c7"}]), item(8, 2)],
+                "pulls": [item(20, 3, head={"sha": "a"}, closes=[7])]}
         src = self.root / "gather.json"
-        src.write_text(json.dumps([page]))
+        src.write_text(json.dumps(data))
         store.main(["--repo", "a/b", "--root", str(self.root), "fingerprints", str(src),
                     "--only", "7,20", "--out", str(self.root)])
         fps = json.loads((self.root / "fingerprints.json").read_text())
         updated = json.loads((self.root / "updated.json").read_text())
         self.assertEqual(set(fps), {"7", "20"})
-        self.assertEqual(fps["7"], store.fingerprint("", None, None, "c7", "20:OPEN"))
+        self.assertEqual(fps["7"], store.issue_fingerprint(data["issues"][0], [20]))
         self.assertEqual(updated, {"7": "2026-12-01T00:00:00Z", "20": "2026-12-03T00:00:00Z"})
 
 

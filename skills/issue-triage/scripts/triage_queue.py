@@ -9,57 +9,38 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "issue-next" / "scripts"))
 
 import backlog  # noqa: E402
-import github  # noqa: E402
 
 PROCESS_LABELS = sorted(backlog.TRIAGE_LABELS)
 
-PR_QUERY = """query($owner:String!,$name:String!){repository(owner:$owner,name:$name){
-  labels(first:100){nodes{name}}
-  pullRequests(states:OPEN,first:100,orderBy:{field:UPDATED_AT,direction:ASC}){nodes{number title isDraft
-    body mergeable headRefOid authorAssociation author{__typename login} createdAt
-    closingIssuesReferences(first:5){nodes{number title body createdAt author{login} labels(first:20){nodes{name}}
-      comments(last:3){nodes{author{login} createdAt body}}}}
-    files(first:100){nodes{path additions deletions}}
-    commits(last:1){nodes{commit{committedDate statusCheckRollup{state
-      contexts(first:50){nodes{__typename ... on CheckRun{name conclusion detailsUrl}
-        ... on StatusContext{context state targetUrl}}}}}}}
-    comments(last:20){nodes{author{login} createdAt}}
-    reviews(last:20){nodes{author{login} submittedAt}}}}}}"""
+MERGEABLE = {True: "MERGEABLE", False: "CONFLICTING", None: "UNKNOWN"}
 
 
 def when(ts: str) -> datetime:
     return datetime.fromisoformat(ts.replace("Z", "+00:00"))
 
 
-def batch(pages: list[dict], maintainer: str, size: int) -> list[dict]:
-    issues = [n for p in pages for n in p["data"]["repository"]["issues"]["nodes"]]
-    picked = sorted((i for i in issues if backlog.untriaged(i, maintainer)), key=lambda i: i["updatedAt"])
+def batch(gathered: dict, maintainer: str, size: int) -> list[dict]:
+    picked = sorted((i for i in gathered["issues"] if backlog.untriaged(i, maintainer)),
+                    key=lambda i: i["updated_at"])
     return [{"number": i["number"], "title": i["title"], "labels": sorted(backlog.labels(i)),
-             "updated": i["updatedAt"][:10]} for i in picked[:size]]
+             "updated": i["updated_at"][:10]} for i in picked[:size]]
 
 
-def overdue(pages: list[dict], maintainer: str, now: datetime, days: int) -> list[dict]:
+def overdue(gathered: dict, maintainer: str, now: datetime, days: int) -> list[dict]:
     cutoff = now - timedelta(days=days)
     out = []
-    for p in pages:
-        for i in p["data"]["repository"]["issues"]["nodes"]:
-            if "tracking" in backlog.labels(i) or not backlog.quiet(i, maintainer, cutoff):
-                continue
-            c = backlog.newest_comment(i)
-            out.append({"number": i["number"], "title": i["title"], "labels": sorted(backlog.labels(i)),
-                        "days": (now - when(c["createdAt"])).days,
-                        "question": c["body"].strip().splitlines()[-1][:200]})
+    for i in gathered["issues"]:
+        if "tracking" in backlog.labels(i) or not backlog.quiet(i, maintainer, cutoff):
+            continue
+        c = backlog.newest_comment(i)
+        out.append({"number": i["number"], "title": i["title"], "labels": sorted(backlog.labels(i)),
+                    "days": (now - when(c["created_at"])).days,
+                    "question": c["body"].strip().splitlines()[-1][:200]})
     return out
 
 
-def failing(rollup: dict | None) -> list[dict]:
-    out = []
-    for c in ((rollup or {}).get("contexts") or {}).get("nodes") or []:
-        if c["__typename"] == "CheckRun" and c.get("conclusion") in ("FAILURE", "TIMED_OUT", "CANCELLED"):
-            out.append({"name": c["name"], "url": c.get("detailsUrl")})
-        elif c["__typename"] == "StatusContext" and c.get("state") in ("FAILURE", "ERROR"):
-            out.append({"name": c["context"], "url": c.get("targetUrl")})
-    return out
+def failing(checks: list[dict]) -> list[dict]:
+    return [{"name": c["name"], "url": c["url"]} for c in checks if c["state"] in backlog.FAILED]
 
 
 FAILED_TEST = re.compile(r"(?:^|\s)(?:FAIL|ERROR): (test\w*) \(([\w.]+)\)|FAILED ([\w/.]+::[\w:\[\]-]+)")
@@ -97,7 +78,7 @@ ACTIVITY_DAYS = 7
 def author_activity(login: str, now: datetime) -> dict:
     since = (now - timedelta(days=ACTIVITY_DAYS)).date().isoformat()
     try:
-        found = json.loads(backlog.gh("api", "-X", "GET", "search/issues", "--paginate", "--slurp",
+        found = json.loads(backlog.gh("api", "search/issues", "-X", "GET", "--paginate", "--slurp",
                                       "-F", "per_page=100",
                                       "-f", f"q=author:{login} type:pr created:>={since}"))
     except subprocess.CalledProcessError:
@@ -109,16 +90,22 @@ def author_activity(login: str, now: datetime) -> dict:
 OPEN_TO_OUTSIDERS = {"help wanted", "good first issue"}
 
 
-def issue_labels(i: dict) -> set[str]:
-    return {lbl["name"] for lbl in i["labels"]["nodes"]}
+def linked_issues(repo: str, numbers: list[int]) -> list[dict]:
+    out = []
+    for number in numbers:
+        try:
+            issue = backlog.api(f"repos/{repo}/issues/{number}")
+        except subprocess.CalledProcessError:
+            continue
+        if "pull_request" not in issue:
+            out.append(backlog.with_comments(repo, issue))
+    return out
 
 
-def follow_up(pr: dict, maintainer: str) -> dict:
-    issues = pr["closingIssuesReferences"]["nodes"]
-    own = [i for i in issues if (i.get("author") or {}).get("login") == maintainer]
-    maintainer_only = [i for i in own if not issue_labels(i) & OPEN_TO_OUTSIDERS]
-    hours = [(when(pr["createdAt"]) - when(i["createdAt"])).total_seconds() / 3600
-             for i in issues if pr.get("createdAt")]
+def follow_up(pr: dict, issues: list[dict], maintainer: str) -> dict:
+    own = [i for i in issues if backlog.login(i) == maintainer]
+    maintainer_only = [i for i in own if not backlog.labels(i) & OPEN_TO_OUTSIDERS]
+    hours = [(when(pr["created_at"]) - when(i["created_at"])).total_seconds() / 3600 for i in issues]
     soonest = round(min(hours), 1) if hours else None
     return {"no_linked_issue": not issues,
             "cited_issues": sorted({int(n) for n in re.findall(r"#(\d{1,9})\b",f"{pr['title']} {pr.get('body') or ''}")}),
@@ -126,15 +113,14 @@ def follow_up(pr: dict, maintainer: str) -> dict:
             "on_maintainer_only_issue": [i["number"] for i in maintainer_only], "hours_after_issue": soonest,
             "drive_by": bool(maintainer_only) and soonest is not None and soonest <= DRIVE_BY_HOURS,
             "unaccepted_feature": [i["number"] for i in issues
-                                   if "enhancement" in issue_labels(i) and "accepted" not in issue_labels(i)]}
+                                   if "enhancement" in backlog.labels(i) and "accepted" not in backlog.labels(i)]}
 
 
 def closed_issue(i: dict) -> dict:
-    return {"number": i["number"], "title": i["title"], "opened": i["createdAt"][:10],
-            "author": (i.get("author") or {}).get("login"),
-            "labels": sorted(lbl["name"] for lbl in i["labels"]["nodes"]), "body": (i["body"] or "")[:2500],
-            "comments": [{"author": (c["author"] or {}).get("login"), "date": c["createdAt"][:10],
-                          "body": c["body"][:1500]} for c in i["comments"]["nodes"]]}
+    return {"number": i["number"], "title": i["title"], "opened": i["created_at"][:10],
+            "author": backlog.login(i), "labels": sorted(backlog.labels(i)), "body": (i["body"] or "")[:2500],
+            "comments": [{"author": backlog.login(c), "date": c["created_at"][:10], "body": c["body"][:1500]}
+                         for c in i["comments"][-3:]]}
 
 
 DIFF_LINES = 600
@@ -163,38 +149,36 @@ def diff(repo: str, number: int) -> dict:
         return {"diff": None, "diff_truncated": False}
 
 
-def waiting_prs(data: dict, maintainer: str, repo: str, now: datetime | None = None) -> list[dict]:
+def waiting_prs(gathered: dict, maintainer: str, repo: str, now: datetime | None = None) -> list[dict]:
     now = now or datetime.now(timezone.utc)
     out = []
-    for pr in data["pullRequests"]["nodes"]:
-        author = pr["author"] or {}
-        if pr["isDraft"] or author.get("__typename") == "Bot" or author.get("login") == maintainer:
+    for pr in sorted(gathered["pulls"], key=lambda pr: pr["updated_at"]):
+        if backlog.sidelined(pr, maintainer) or (pr["user"] or {}).get("type") == "Bot":
             continue
         if backlog.awaits_author(pr, maintainer):
             continue
-        commit = pr["commits"]["nodes"][-1]["commit"] if pr["commits"]["nodes"] else {}
-        pushed = commit.get("committedDate", "")
-        rollup = commit.get("statusCheckRollup")
         awaiting = []
-        if rollup is None:
-            runs = backlog.gh("run", "list", "--repo", repo, "--commit", pr["headRefOid"],
+        if pr["check_state"] is None:
+            runs = backlog.gh("run", "list", "--repo", repo, "--commit", pr["head"]["sha"],
                               "--status", "action_required", "--json", "name")
             awaiting = [r["name"] for r in json.loads(runs or "[]")]
-        files = pr["files"]["nodes"]
-        fails = failing(rollup)
+        path = f"repos/{repo}/pulls/{pr['number']}"
+        files = backlog.paged(f"{path}/files?per_page=100")
+        issues = linked_issues(repo, pr["closes"])
+        fails = failing(pr["checks"])
         out.append({
-            "number": pr["number"], "title": pr["title"], "author": author.get("login"),
-            "first_timer": pr["authorAssociation"] in backlog.FIRST_TIMERS,
-            "opened": (pr.get("createdAt") or "")[:10], "body": (pr.get("body") or "")[:2500],
-            "closes": [closed_issue(i) for i in pr["closingIssuesReferences"]["nodes"]],
-            **follow_up(pr, maintainer),
-            "author_activity": author_activity(author.get("login"), now),
-            "pushed": pushed[:10], "mergeable": pr["mergeable"],
-            "checks": (rollup or {}).get("state") or ("ACTION_REQUIRED" if awaiting else "NONE"),
+            "number": pr["number"], "title": pr["title"], "author": backlog.login(pr),
+            "first_timer": pr["author_association"] in backlog.FIRST_TIMERS,
+            "opened": pr["created_at"][:10], "body": (pr["body"] or "")[:2500],
+            "closes": [closed_issue(i) for i in issues],
+            **follow_up(pr, issues, maintainer),
+            "author_activity": author_activity(backlog.login(pr), now),
+            "pushed": pr["pushed"][:10], "mergeable": MERGEABLE[backlog.api(path)["mergeable"]],
+            "checks": pr["check_state"] or ("ACTION_REQUIRED" if awaiting else "NONE"),
             "failing": fails, "failed_tests": job_failures(repo, fails[0]["url"]) if fails else [],
             "awaiting_approval": awaiting,
-            "files": [f"{f['path']} +{f['additions']}/-{f['deletions']}" for f in files],
-            "touches_tests": any("test" in f["path"] for f in files),
+            "files": [f"{f['filename']} +{f['additions']}/-{f['deletions']}" for f in files],
+            "touches_tests": any("test" in f["filename"] for f in files),
             **diff(repo, pr["number"]),
         })
     paths = {}
@@ -226,21 +210,16 @@ def main(argv: list[str] | None = None) -> int:
     repo, maintainer = project.get("repo"), project.get("maintainer")
     if not repo or not maintainer:
         p.error(f"{args.project} names no repo slug or maintainer login")
-    owner, name = repo.split("/", 1)
 
-    pages = backlog.gather(repo)
-    data = github.graphql_or_rest(
-        lambda: json.loads(github.gh("api", "graphql", "-f", f"query={PR_QUERY}",
-                                     "-f", f"owner={owner}", "-f", f"name={name}"))["data"]["repository"],
-        lambda: github.pr_details(repo))
+    gathered = backlog.gather(repo, maintainer)
     now = datetime.now(timezone.utc)
-    present = {lbl["name"] for lbl in data["labels"]["nodes"]}
+    present = {lbl["name"] for lbl in backlog.paged(f"repos/{repo}/labels?per_page=100")}
     summary = {
         "repo": repo, "maintainer": maintainer, "session_name": project.get("session_name"),
-        "links_from_pr_text": bool(data.get("linksFromText")),
-        "batch": batch(pages, maintainer, args.size),
-        "prs_waiting": waiting_prs(data, maintainer, repo, now),
-        "overdue": overdue(pages, maintainer, now, project.get("overdue_days", 90)),
+        "links_from_pr_text": gathered["links_from_pr_text"],
+        "batch": batch(gathered, maintainer, args.size),
+        "prs_waiting": waiting_prs(gathered, maintainer, repo, now),
+        "overdue": overdue(gathered, maintainer, now, project.get("overdue_days", 90)),
         "missing_labels": [lbl for lbl in PROCESS_LABELS if lbl not in present],
         "pr_limit": pr_limit(repo),
     }

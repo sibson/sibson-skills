@@ -1,47 +1,45 @@
+import json
 import subprocess
 import sys
 import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
 import backlog
+import store
 
 NOW = datetime(2026, 12, 15, tzinfo=timezone.utc)
 
 
-def issue(number, labels=(), comment=None, body="report", author="reporter", closed_by=(), milestone=None):
-    return {"number": number, "title": f"issue {number}", "updatedAt": "2026-12-01T00:00:00Z",
-            "lastEditedAt": None, "body": body, "author": {"login": author},
-            "milestone": {"title": milestone} if milestone else None,
-            "labels": {"nodes": [{"name": n} for n in labels]},
-            "comments": {"nodes": [comment] if comment else []},
-            "closedByPullRequestsReferences": {"nodes": [{"number": n, "state": "OPEN"} for n in closed_by]}}
+def issue(number, labels=(), comment=None, body="report", author="reporter", milestone=None):
+    return {"number": number, "title": f"issue {number}", "updated_at": "2026-12-01T00:00:00Z",
+            "body": body, "user": {"login": author}, "milestone": {"title": milestone} if milestone else None,
+            "labels": [{"name": n} for n in labels], "comments": [comment] if comment else []}
 
 
 def comment(body, author="sibson", at="2026-12-01T00:00:00Z"):
-    return {"id": f"c-{body[:5]}", "body": body, "author": {"login": author}, "createdAt": at}
+    return {"node_id": f"c-{body[:5]}", "body": body, "user": {"login": author}, "created_at": at}
 
 
-def pr(number, author="contrib", closes=(), rollup="SUCCESS", pushed="2026-12-02T00:00:00Z",
+def pr(number, author="contrib", closes=(), check="success", pushed="2026-12-02T00:00:00Z",
        review_at=None, draft=False, labels=(), milestone=None):
-    return {"number": number, "title": f"pr {number}", "updatedAt": "2026-12-02T00:00:00Z", "lastEditedAt": None,
-            "isDraft": draft, "headRefOid": "sha", "authorAssociation": "CONTRIBUTOR", "author": {"login": author},
-            "commits": {"nodes": [{"commit": {"committedDate": pushed, "statusCheckRollup": {"state": rollup}}}]},
-            "comments": {"nodes": [comment("look again", at=review_at)] if review_at else []},
-            "reviews": {"nodes": []}, "milestone": {"title": milestone} if milestone else None,
-            "labels": {"nodes": [{"name": n} for n in labels]},
-            "closingIssuesReferences": {"nodes": [{"number": n} for n in closes]}}
+    return {"number": number, "title": f"pr {number}", "updated_at": "2026-12-02T00:00:00Z", "body": "",
+            "draft": draft, "head": {"sha": "sha"}, "author_association": "CONTRIBUTOR", "user": {"login": author},
+            "pushed": pushed, "check_state": check.upper(), "reviews": [], "closes": list(closes),
+            "comments": [comment("look again", at=review_at)] if review_at else [],
+            "milestone": {"title": milestone} if milestone else None, "labels": [{"name": n} for n in labels]}
 
 
-def pages(issues, prs=()):
-    return [{"data": {"repository": {"issues": {"nodes": list(issues)}, "pullRequests": {"nodes": list(prs)}}}}]
+def gathered(issues, prs=()):
+    return {"issues": list(issues), "pulls": list(prs)}
 
 
 def classify(issues, prs=(), **kw):
-    return backlog.classify(pages(issues, prs), "sibson", "a/b", NOW, 90, **kw)
+    return backlog.classify(gathered(issues, prs), "sibson", "a/b", NOW, 90, **kw)
 
 
 class RunCliTest(unittest.TestCase):
@@ -52,6 +50,118 @@ class RunCliTest(unittest.TestCase):
         with self.assertRaises(SystemExit) as ended:
             backlog.run_cli(main)
         self.assertIn("gh api graphql failed: HTTP 403: refused", ended.exception.code)
+
+
+BLOCKED = "gh: GitHub GraphQL is not available from Claude Code sessions (HTTP 403)"
+AT = "2026-12-01T00:00:00Z"
+
+
+class FakeGh:
+    def __init__(self, routes, links=None, graphql_error=BLOCKED):
+        self.routes, self.links, self.graphql_error, self.asked = routes, links, graphql_error, []
+
+    def __call__(self, *args):
+        if args[:2] == ("api", "graphql"):
+            return self.graphql(args)
+        path = args[1].split("?")[0].removeprefix("repos/a/b/")
+        self.asked.append(path)
+        return json.dumps([self.routes[path]] if "--slurp" in args else self.routes[path])
+
+    def graphql(self, args):
+        if self.links is None:
+            raise subprocess.CalledProcessError(1, ["gh", *args], stderr=self.graphql_error)
+        nodes = [{"number": n, "closingIssuesReferences": {"nodes": [
+            {"number": i, "repository": {"nameWithOwner": repo}} for repo, i in refs]}}
+            for n, refs in self.links.items()]
+        return json.dumps({"data": {"repository": {"pullRequests": {"nodes": nodes}}}})
+
+
+def listed_pr(number, body="", base="main", author="contrib", draft=False):
+    return {"number": number, "title": f"pr {number}", "body": body, "updated_at": AT, "draft": draft,
+            "head": {"sha": "abc"}, "base": {"ref": base, "repo": {"default_branch": "main"}},
+            "author_association": "CONTRIBUTOR", "user": {"login": author}, "milestone": None, "labels": []}
+
+
+def check_run(conclusion):
+    return {"name": "Tests", "conclusion": conclusion, "details_url": "u"}
+
+
+def routes(*prs, runs=(check_run("success"),), statuses=()):
+    return {
+        "issues": [issue(1, ["confirmed"]) | {"comments": 0}, issue(2) | {"comments": 1},
+                   {"number": 10, "pull_request": {}}],
+        "issues/2/comments": [comment("🤖 Claude Code: seen")],
+        "issues/10/comments": [],
+        "pulls": list(prs),
+        "pulls/10/reviews": [],
+        "commits/abc": {"commit": {"committer": {"date": AT}}},
+        "commits/abc/check-runs": {"check_runs": list(runs)},
+        "commits/abc/status": {"statuses": list(statuses)},
+    }
+
+
+class GatherTest(unittest.TestCase):
+    def gather(self, fake):
+        with mock.patch.object(backlog, "gh", fake):
+            return backlog.gather("a/b", "sibson")
+
+    def test_blocked_graphql_reads_links_from_pr_bodies(self):
+        data = self.gather(FakeGh(routes(listed_pr(10, "Fixes #1"), runs=[check_run("failure")])))
+        found = backlog.classify(data, "sibson", "a/b", NOW, 90)
+        self.assertEqual((found["not_ready"], found["ranked"]), ({"pr-author": ["1"]}, ["2"]))
+        self.assertTrue(data["links_from_pr_text"])
+
+    def test_graphql_links_win_over_the_body_and_skip_other_repositories(self):
+        data = self.gather(FakeGh(routes(listed_pr(10, "Fixes #1")), links={10: [("a/b", 2), ("other/repo", 1)]}))
+        self.assertEqual((data["pulls"][0]["closes"], data["links_from_pr_text"]), ([2], False))
+
+    def test_a_stacked_pr_closes_nothing(self):
+        data = self.gather(FakeGh(routes(listed_pr(10, "Fixes #1", base="other-branch"))))
+        self.assertEqual(data["pulls"][0]["closes"], [])
+
+    def test_any_other_graphql_failure_is_not_hidden(self):
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.gather(FakeGh(routes(), graphql_error="HTTP 502"))
+
+    def test_own_bot_and_draft_prs_cost_no_further_requests(self):
+        fake = FakeGh(routes(listed_pr(10, author="sibson"), listed_pr(11, author="dependabot[bot]"),
+                             listed_pr(12, draft=True)))
+        data = self.gather(fake)
+        self.assertEqual(fake.asked, ["issues", "pulls", "issues/2/comments"])
+        states = backlog.classify(data, "sibson", "a/b", NOW, 90)["states"]
+        self.assertEqual([states[n] for n in ("10", "11", "12")], ["own", "bot", "draft"])
+        self.assertEqual(set(store.gathered(data)), {"1", "2", "10", "11", "12"})
+
+    def test_check_state_covers_runs_and_statuses(self):
+        error = {"context": "ci", "state": "error", "target_url": "v"}
+        for runs, statuses, expected in (
+                ([check_run("success"), check_run("skipped")], [], "SUCCESS"),
+                ([check_run("timed_out"), check_run(None)], [], "FAILURE"),
+                ([check_run("success")], [error], "FAILURE"),
+                ([check_run("success"), check_run(None)], [], "PENDING"),
+                ([], [], None)):
+            data = self.gather(FakeGh(routes(listed_pr(10), runs=runs, statuses=statuses)))
+            self.assertEqual(data["pulls"][0]["check_state"], expected)
+
+
+class ClosingNumbersTest(unittest.TestCase):
+    def test_reads_closing_keywords_for_this_repository_only(self):
+        text = "Fixes #1, resolved: a/b#2. Closes other/repo#3. See #4. prefix#5"
+        self.assertEqual(backlog.closing_numbers(text, "a/b"), [1, 2])
+
+    def test_stops_at_five_as_the_graphql_query_does(self):
+        text = " ".join(f"Fixes #{n}" for n in range(1, 2000))
+        self.assertEqual(backlog.closing_numbers(text, "a/b"), [1, 2, 3, 4, 5])
+
+
+class ThreadTest(unittest.TestCase):
+    def test_keeps_the_last_three_comments_and_survives_a_deleted_author(self):
+        item = issue(1, ["bug"]) | {"comments": [comment(str(n)) for n in range(4)]}
+        item["comments"][3]["user"] = None
+        got = backlog.thread(item, "issue")
+        self.assertEqual((got["number"], got["kind"], got["labels"]), (1, "issue", ["bug"]))
+        self.assertEqual([(c["author"], c["date"], c["body"]) for c in got["comments"]],
+                         [("sibson", "2026-12-01", "1"), ("sibson", "2026-12-01", "2"), ("", "2026-12-01", "3")])
 
 
 class ClassifyTest(unittest.TestCase):
@@ -85,12 +195,12 @@ class ClassifyTest(unittest.TestCase):
 
     def test_a_bot_comment_after_the_maintainers_reply_leaves_the_pr_with_its_author(self):
         answered = pr(5, review_at="2026-12-03T00:00:00Z")
-        answered["comments"]["nodes"].append(comment("coverage", author="codecov", at="2026-12-04T00:00:00Z"))
+        answered["comments"].append(comment("coverage", author="codecov", at="2026-12-04T00:00:00Z"))
         self.assertEqual(backlog.pr_status(answered, "sibson", "a/b"), "author")
 
     def test_issue_takes_its_pr_state(self):
         c = classify([issue(1, ["confirmed"]), issue(2, ["confirmed"]), issue(3, ["needs-info"])],
-                     [pr(10, closes=[1], rollup="FAILURE"), pr(11, author="sibson", closes=[2]), pr(12, closes=[3])])
+                     [pr(10, closes=[1], check="failure"), pr(11, author="sibson", closes=[2]), pr(12, closes=[3])])
         self.assertEqual(c["not_ready"], {"pr-author": ["1"], "own-pr": ["2"]})
         self.assertEqual(c["ranked"], ["3"])
         self.assertEqual(c["open_prs"], ["3"])
@@ -123,7 +233,7 @@ class ClassifyTest(unittest.TestCase):
     def test_issue_whose_only_open_pr_is_deferred_is_not_ranked(self):
         c = classify([issue(1, ["confirmed"]), issue(2, ["confirmed"]), issue(3, ["confirmed"])],
                      [pr(10, closes=[1], milestone="Later"), pr(11, closes=[2], milestone="Later", draft=True),
-                      pr(12, closes=[3]), pr(13, closes=[3], milestone="Later", rollup="FAILURE")],
+                      pr(12, closes=[3]), pr(13, closes=[3], milestone="Later", check="failure")],
                      deferred_milestone="Later")
         self.assertEqual(c["not_ready"], {"pr-deferred": ["1", "2"]})
         self.assertEqual(c["ranked"], ["3"])
@@ -141,35 +251,30 @@ class ClassifyTest(unittest.TestCase):
 class BlockersTest(unittest.TestCase):
     def test_blockers_are_open_issues_and_prs_by_milestone_or_label(self):
         found = backlog.blockers(
-            pages([issue(1, milestone="2.1"), issue(2, ["release-blocker"]), issue(3, milestone="Later")],
+            gathered([issue(1, milestone="2.1"), issue(2, ["release-blocker"]), issue(3, milestone="Later")],
                   [pr(10, milestone="2.1"), pr(11, labels=["release-blocker"]), pr(12)]),
             "release-blocker", "2.1")
         self.assertEqual(found, ["1", "2", "10", "11"])
 
     def test_no_rule_finds_no_blockers(self):
-        self.assertEqual(backlog.blockers(pages([issue(1)], [pr(10)]), None, None), [])
+        self.assertEqual(backlog.blockers(gathered([issue(1)], [pr(10)]), None, None), [])
 
     def test_report_gives_the_state_of_blockers_that_are_not_ranked(self):
-        ps = pages([issue(1, ["needs-info"], milestone="2.1"), issue(2, milestone="2.1")],
-                   [pr(10, rollup="FAILURE", milestone="2.1"), pr(11, author="sibson", milestone="2.1"),
+        found = gathered([issue(1, ["needs-info"], milestone="2.1"), issue(2, milestone="2.1")],
+                   [pr(10, check="failure", milestone="2.1"), pr(11, author="sibson", milestone="2.1"),
                     pr(12, milestone="2.1"), pr(13, draft=True, milestone="2.1")])
-        blocking = backlog.blockers(ps, None, "2.1")
-        c = backlog.classify(ps, "sibson", "a/b", NOW, 90, blocking=blocking)
-        report = backlog.blocker_report(ps, c, blocking)
+        blocking = backlog.blockers(found, None, "2.1")
+        c = backlog.classify(found, "sibson", "a/b", NOW, 90, blocking=blocking)
+        report = backlog.blocker_report(found, c, blocking)
         self.assertEqual([(b["number"], b["kind"], b["state"]) for b in report], [
             (1, "issue", "reporter"), (2, "issue", "untriaged"), (10, "pr", "author"), (11, "pr", "own"),
             (12, "pr", "ready"), (13, "pr", "draft")])
         self.assertEqual(report[0]["title"], "issue 1")
 
     def test_ranked_issue_closed_by_a_blocking_pr_ranks_as_a_blocker(self):
-        ps = pages([issue(1, ["confirmed"]), issue(2, ["confirmed"])],
-                   [pr(10, closes=[1], milestone="2.1"), pr(11, milestone="2.1", rollup="FAILURE")])
-        self.assertEqual(backlog.ranked_blockers(ps, ["1", "2"], ["10", "11"]), ["1"])
-
-    def test_query_asks_for_pr_milestone_and_labels(self):
-        prs = backlog.QUERY.split("pullRequests(")[1]
-        self.assertIn("milestone{title}", prs)
-        self.assertIn("labels(first:20){nodes{name}}", prs)
+        found = gathered([issue(1, ["confirmed"]), issue(2, ["confirmed"])],
+                         [pr(10, closes=[1], milestone="2.1"), pr(11, milestone="2.1", check="failure")])
+        self.assertEqual(backlog.ranked_blockers(found, ["1", "2"], ["10", "11"]), ["1"])
 
 
 PROJECT = """# issue-triage: demo
