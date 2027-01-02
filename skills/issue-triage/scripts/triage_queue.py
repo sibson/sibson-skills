@@ -218,7 +218,7 @@ def main(argv: list[str] | None = None) -> int:
     now = datetime.now(timezone.utc)
     present = {lbl["name"] for lbl in backlog.paged(f"repos/{repo}/labels?per_page=100")}
     summary = {
-        "repo": repo, "maintainer": maintainer, "session_name": project.get("session_name"),
+        "repo": repo, "maintainer": maintainer, "session_name": backlog.session_name(repo, "Triage"),
         "links_from_pr_text": gathered["links_from_pr_text"],
         "batch": batch(gathered, maintainer, args.size),
         "prs_waiting": waiting_prs(gathered, maintainer, repo, now),

@@ -63,8 +63,8 @@ release.
 
 In the same message as `backlog.py`, load the session-rename tool with
 `ToolSearch` if it is deferred, so loading it costs no turn of its own. Then
-rename the session to `<NAME> - next issue` from the summary's `repo`, so
-the sidebar says what the session is for rather than `/issue-next`. When `release_section` is false, ask the user
+rename the session to the summary's `session_name`, so the sidebar says
+which repository the session is for. When `release_section` is false, ask the user
 what makes an issue a release blocker and propose the section text with
 their answer; the ranking has no blockers until they add it.
 

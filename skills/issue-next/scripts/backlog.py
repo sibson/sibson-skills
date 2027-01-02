@@ -346,8 +346,6 @@ def read_project(path: Path) -> dict:
                 project["blocker_label"] = m.group(1)
             if m := re.match(r"\s*(due_months|overdue_months):\s*(\d+)", line):
                 project[m.group(1)] = int(m.group(2))
-        elif "session name" in low and "session_name" not in project and _ticked(line):
-            project["session_name"] = _ticked(line)[0]
         elif "slug" in low and "repo" not in project:
             slugs = [t for t in _ticked(line) if re.fullmatch(r"[\w.-]+/[\w.-]+", t)]
             if slugs:
@@ -358,6 +356,10 @@ def read_project(path: Path) -> dict:
             if m := re.search(r"(\d+)\s*days", line):
                 project["overdue_days"] = int(m.group(1))
     return project | release_milestones("\n".join(release))
+
+
+def session_name(repo: str, activity: str) -> str:
+    return f"{repo.split('/')[-1]} - {activity}"
 
 
 def history(data: dict, ranked: list[str]) -> dict[str, dict]:
@@ -449,6 +451,7 @@ def main(argv: list[str] | None = None) -> int:
 
     summary = {
         "repo": args.repo,
+        "session_name": session_name(args.repo, "next issue"),
         "links_from_pr_text": gathered["links_from_pr_text"],
         "release": {"tag": release[0], "date": release[1]} if release else None,
         "release_section": project["release_section"],

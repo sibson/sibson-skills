@@ -44,17 +44,18 @@ This skill is the process, shared across projects. What is particular to the
 repository you are in lives in `.claude/issue-triage.md` at its root: the repo
 slug and maintainer login, the code map, version dividing lines, the design
 docs, how to write a regression test and where it lives, the changelog, the
-overdue threshold, the session name, where the evals live, and worked examples
+overdue threshold, where the evals live, and worked examples
 from its own backlog. Read it before step 1 of the first issue you
 investigate, and not before: on a bare run, run `triage_queue.py` first and
 read the project file only if `batch` is not empty. An empty batch does
 not need it:
-`triage_queue.py` reads the slug, maintainer, threshold and session name
+`triage_queue.py` reads the slug, maintainer and threshold
 from it, and the PR report's conventions are the repository's own
-`CLAUDE.md`. Rename the session to the session name, so the sidebar says
-what the session is for rather than `/issue-triage`; for a bare run that
-name is `triage_queue.py`'s `session_name`, and the rename tool, if
-deferred, loads with `ToolSearch` in the same message as the script.
+`CLAUDE.md`. Rename the session to `<NAME> - Triage`, `NAME` being the
+repository name in the slug, so the sidebar says which repository the
+session is for; for a bare run that is `triage_queue.py`'s `session_name`,
+and the rename tool, if deferred, loads with `ToolSearch` in the same
+message as the script.
 Wherever a step below says "the project file", that is the file and the
 section it means.
 
