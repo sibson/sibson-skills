@@ -109,8 +109,11 @@ was mildly annoyed to get the notification. Earn it.
   `enhancement`, `help wanted`, `good first issue` — record the reporter's
   framing, not an investigation: most open issues already carry `bug` or
   `enhancement`, and an issue carrying only those is still untriaged — unless
+  the maintainer has commented on or reviewed an open PR that closes it, more
+  recently than the issue's newest comment, or
   its newest comment is Claude's: posted by the maintainer login the project
-  file names, and either ending with the attribution footer below or opening
+  file names, and either ending with the attribution footer below or a `Generated with
+  [Claude Code]` line, or opening
   with `🤖 Claude Code:`, the prefix on every comment Claude posts outside this
   skill. The marker alone is not enough: a reporter quoting a triage comment
   carries its footer, and a reporter using Claude Code can post either marker,

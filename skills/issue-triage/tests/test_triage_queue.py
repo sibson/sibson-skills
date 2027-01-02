@@ -51,6 +51,30 @@ def waiting(*prs):
 GREEN = [{"name": "Lint", "state": "success", "url": "v"}]
 
 
+def batched(*prs, body="", comments=()):
+    found = issue(10, author="reporter") | {"body": body, "comments": list(comments),
+                                            "updated_at": "2026-12-01T00:00:00Z"}
+    return [i["number"] for i in triage_queue.batch({"issues": [found], "pulls": list(prs)}, "sibson", 5)]
+
+
+class BatchTest(unittest.TestCase):
+    def test_issue_answered_on_its_pr_is_left_out(self):
+        self.assertEqual(batched(pr(1, closes=[issue(10)], replies=["2026-12-03T00:00:00Z"])), [])
+
+    def test_issue_with_an_unanswered_pr_is_kept(self):
+        self.assertEqual(batched(pr(1, closes=[issue(10)])), [10])
+
+    def test_newer_issue_comment_brings_it_back(self):
+        reply = {"user": {"login": "reporter"}, "created_at": "2026-12-04T00:00:00Z", "body": "still broken"}
+        answered = pr(1, closes=[issue(10)], replies=["2026-12-03T00:00:00Z"])
+        self.assertEqual(batched(answered, comments=[reply]), [10])
+
+    def test_generated_with_line_counts_for_the_maintainer_only(self):
+        body = "idea\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)"
+        self.assertFalse(triage_queue.backlog.is_claude(body, "reporter", "sibson"))
+        self.assertTrue(triage_queue.backlog.is_claude(body, "sibson", "sibson"))
+
+
 class WaitingPrsTest(unittest.TestCase):
     def test_maintainer_comment_after_push_is_the_authors_move(self):
         got = waiting(pr(1, checks=GREEN, replies=["2026-12-03T00:00:00Z"]),

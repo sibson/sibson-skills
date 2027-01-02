@@ -19,7 +19,7 @@ when = backlog.when
 
 
 def batch(gathered: dict, maintainer: str, size: int) -> list[dict]:
-    picked = sorted((i for i in gathered["issues"] if backlog.untriaged(i, maintainer)),
+    picked = sorted((i for i in gathered["issues"] if backlog.untriaged(i, maintainer, gathered["pulls"])),
                     key=lambda i: i["updated_at"])
     return [{"number": i["number"], "title": i["title"], "labels": sorted(backlog.labels(i)),
              "updated": i["updated_at"][:10]} for i in picked[:size]]
